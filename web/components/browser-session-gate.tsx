@@ -111,8 +111,11 @@ export function BrowserSessionGate({ children }: BrowserSessionGateProps) {
             </button>
           </section>
         ) : (
-          <output className="loading-cat" aria-label="Connecting securely">
-            AC
+          <output className="loading-status" aria-label="Connecting securely">
+            <span className="loading-cat" aria-hidden="true">
+              AC
+            </span>
+            <span>Connecting to your interview room…</span>
           </output>
         )}
       </main>
