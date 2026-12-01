@@ -106,6 +106,7 @@ textarea:focus-visible {
   text-align: center;
 }
 .connection-fallback .loading-cat {
+  animation: none;
   margin: 0 auto 18px;
 }
 .connection-fallback h1 {
@@ -1776,14 +1777,14 @@ textarea:focus-visible {
   font-weight: 800;
   text-decoration: none;
 }
-.report-library-loading {
+.loading-status {
   display: grid;
   justify-items: center;
   gap: 14px;
   color: #d9e3f4;
   font-weight: 750;
 }
-.report-library-loading > span:not(.loading-cat) {
+.loading-status > span:not(.loading-cat) {
   margin: 0;
 }
 

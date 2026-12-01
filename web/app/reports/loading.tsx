@@ -1,7 +1,7 @@
 export default function ReportsLoading() {
   return (
     <main className="report-library-gate">
-      <output className="report-library-loading">
+      <output className="loading-status">
         <span className="loading-cat" aria-hidden="true">
           AC
         </span>

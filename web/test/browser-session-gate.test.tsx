@@ -48,7 +48,9 @@ describe("browser session setup lifecycle", () => {
     requestSession.mockResolvedValueOnce(token());
     renderGate();
 
-    expect(screen.getByRole("status", { name: "Connecting securely" })).toBeDefined();
+    expect(screen.getByRole("status", { name: "Connecting securely" }).textContent).toContain(
+      "Connecting to your interview room",
+    );
     await waitFor(() => expect(screen.getByLabelText("Session room").textContent).toBe(ROOM));
     expect(screen.getByLabelText("Connection enabled").textContent).toBe("true");
     expect(requestSession).toHaveBeenCalledWith(null, 0);
