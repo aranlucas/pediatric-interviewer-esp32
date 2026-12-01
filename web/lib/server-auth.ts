@@ -13,6 +13,13 @@ export const REPORT_TOKEN_COOKIE = "__Host-angry-cat-report";
 
 export const SESSION_OWNER_COOKIE_PREFIX = "__Host-angry-cat-owner-";
 
+const accessTokenSchema = z.looseObject({
+  v: z.literal(1),
+  sub: z.string().min(1),
+  exp: z.number().refine(Number.isSafeInteger),
+  scope: z.enum(["connect", "owner", "report"]),
+});
+
 const encoder = new TextEncoder();
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -80,15 +87,9 @@ export async function verifyAccessToken(
   }
 
   try {
-    const parsed = z
-      .object({
-        v: z.literal(1),
-        sub: z.string().min(1),
-        exp: z.number().refine(Number.isSafeInteger),
-        scope: z.enum(["connect", "owner", "report"]),
-      })
-      .passthrough()
-      .safeParse(JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0]))));
+    const parsed = accessTokenSchema.safeParse(
+      JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0]))),
+    );
 
     if (!parsed.success || parsed.data.exp <= now || parsed.data.scope !== scope) {
       return null;

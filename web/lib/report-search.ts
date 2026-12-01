@@ -10,8 +10,16 @@ export type ReportListItem = {
   fileCount: number;
 };
 
-export function formatReportCompletedAt(value: string, timezone: string): string {
-  return new Intl.DateTimeFormat("en-US", {
+type CachedFormatter = { timezone: string; formatter: Intl.DateTimeFormat };
+
+let cachedFormatter: CachedFormatter | undefined;
+
+export function reportDateFormatter(timezone: string): Intl.DateTimeFormat {
+  if (cachedFormatter?.timezone === timezone) {
+    return cachedFormatter.formatter;
+  }
+
+  const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     month: "short",
     day: "numeric",
@@ -19,7 +27,15 @@ export function formatReportCompletedAt(value: string, timezone: string): string
     hour: "numeric",
     minute: "2-digit",
     timeZoneName: "short",
-  }).format(new Date(value));
+  });
+
+  cachedFormatter = { timezone, formatter };
+
+  return formatter;
+}
+
+export function formatReportCompletedAt(value: string, timezone: string): string {
+  return reportDateFormatter(timezone).format(new Date(value));
 }
 
 export function reportScoreLabel(score: number | null): string {
