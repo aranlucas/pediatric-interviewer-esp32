@@ -33,23 +33,10 @@ type InterviewReviewProps = {
   onReviewPage: (page: number) => void;
 };
 
-export function InterviewReview({
-  view,
-  evaluation,
-  average,
-  reviewItems,
-  reviewPage,
-  reviewPageCount,
+function ReportDownloads({
   reportId,
   cheatsheetAvailable,
-  questionCount,
-  connectionState,
-  canBuildAnother,
-  onClose,
-  onBuildAnother,
-  onReviewPage,
-}: InterviewReviewProps) {
-  const activeReview = reviewPage === 0 ? undefined : reviewItems[reviewPage - 1];
+}: Pick<InterviewReviewProps, "reportId" | "cheatsheetAvailable">) {
   const [downloading, setDownloading] = useState<"report" | "cheatsheet">();
   const [downloadError, setDownloadError] = useState("");
 
@@ -94,6 +81,53 @@ export function InterviewReview({
       setDownloading(undefined);
     }
   };
+
+  return (
+    <div className="report-downloads">
+      <div className="report-links">
+        <button
+          type="button"
+          disabled={Boolean(downloading)}
+          onClick={() => void download("report")}
+        >
+          {downloading === "report" ? "Preparing report…" : "Download full report"}
+        </button>
+        {cheatsheetAvailable && (
+          <button
+            type="button"
+            disabled={Boolean(downloading)}
+            onClick={() => void download("cheatsheet")}
+          >
+            {downloading === "cheatsheet" ? "Preparing sheet…" : "Download cheat sheet"}
+          </button>
+        )}
+      </div>
+      {downloadError && (
+        <p className="report-download-error" role="alert">
+          {downloadError}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function InterviewReview({
+  view,
+  evaluation,
+  average,
+  reviewItems,
+  reviewPage,
+  reviewPageCount,
+  reportId,
+  cheatsheetAvailable,
+  questionCount,
+  connectionState,
+  canBuildAnother,
+  onClose,
+  onBuildAnother,
+  onReviewPage,
+}: InterviewReviewProps) {
+  const activeReview = reviewPage === 0 ? undefined : reviewItems[reviewPage - 1];
 
   return (
     <aside
@@ -187,31 +221,11 @@ export function InterviewReview({
           </div>
 
           {reportId && (
-            <div className="report-downloads">
-              <div className="report-links">
-                <button
-                  type="button"
-                  disabled={Boolean(downloading)}
-                  onClick={() => void download("report")}
-                >
-                  {downloading === "report" ? "Preparing report…" : "Download full report"}
-                </button>
-                {cheatsheetAvailable && (
-                  <button
-                    type="button"
-                    disabled={Boolean(downloading)}
-                    onClick={() => void download("cheatsheet")}
-                  >
-                    {downloading === "cheatsheet" ? "Preparing sheet…" : "Download cheat sheet"}
-                  </button>
-                )}
-              </div>
-              {downloadError && (
-                <p className="report-download-error" role="alert">
-                  {downloadError}
-                </p>
-              )}
-            </div>
+            <ReportDownloads
+              key={reportId}
+              reportId={reportId}
+              cheatsheetAvailable={cheatsheetAvailable}
+            />
           )}
         </>
       ) : (

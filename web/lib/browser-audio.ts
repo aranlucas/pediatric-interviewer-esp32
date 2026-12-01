@@ -296,61 +296,64 @@ export class BrowserInterviewAudio {
       return;
     }
 
-    if (this.playbackQueue.length >= MAX_PLAYBACK_QUEUE) {
-      // Examiner audio is ephemeral. Drop the oldest queued frame rather than allowing
-      // a delayed network burst to grow memory or play stale questions after recovery.
-      this.playbackQueue.shift();
+    const chunk = { data, sampleRate };
+
+    if (this.playbackDrain) {
+      if (this.playbackQueue.length >= MAX_PLAYBACK_QUEUE) {
+        // Drop the oldest waiting frame when a network burst would delay playback.
+        this.playbackQueue.shift();
+      }
+
+      this.playbackQueue.push(chunk);
+    } else {
+      this.playbackDrain = this.drainPlayback(
+        this.context,
+        this.playbackGain,
+        this.playbackGeneration,
+        chunk,
+      );
     }
 
-    this.playbackQueue.push({ data, sampleRate });
-
-    this.playbackDrain ??= this.drainPlayback();
-
-    try {
-      await this.playbackDrain;
-    } catch (error) {
-      this.playbackQueue = [];
-      this.callbacks.onSpeakingChange(false);
-      throw error;
-    }
+    await this.playbackDrain;
   }
 
-  private async drainPlayback(): Promise<void> {
+  private async drainPlayback(
+    context: InterviewAudioContext,
+    gain: AudioGain,
+    generation: number,
+    first: PlaybackChunk,
+  ): Promise<void> {
     try {
-      while (this.playbackQueue.length > 0) {
-        const chunk = this.playbackQueue.shift();
+      await context.resume();
 
-        if (!chunk) {
-          continue;
-        }
+      if (generation !== this.playbackGeneration) {
+        return;
+      }
 
-        // Schedule chunks in arrival order so context resumes cannot reorder PCM playback.
-        // eslint-disable-next-line no-await-in-loop
-        await this.schedulePcm16(chunk.data, chunk.sampleRate, this.playbackGeneration);
+      // Once the shared context resumes, schedule the queued frames in arrival order.
+      this.schedulePcm16(context, gain, first);
+
+      for (const chunk of this.playbackQueue) {
+        this.schedulePcm16(context, gain, chunk);
+      }
+    } catch (error) {
+      if (generation === this.playbackGeneration) {
+        this.callbacks.onSpeakingChange(false);
+        throw error;
       }
     } finally {
-      this.playbackDrain = undefined;
+      if (generation === this.playbackGeneration) {
+        this.playbackQueue = [];
+        this.playbackDrain = undefined;
+      }
     }
   }
 
-  private async schedulePcm16(
-    data: ArrayBuffer,
-    sampleRate: number,
-    generation: number,
-  ): Promise<void> {
-    const context = this.context;
-    const playbackGain = this.playbackGain;
-
-    if (!context || !playbackGain) {
-      return;
-    }
-
-    await context.resume();
-
-    if (generation !== this.playbackGeneration) {
-      return;
-    }
-
+  private schedulePcm16(
+    context: InterviewAudioContext,
+    playbackGain: AudioGain,
+    { data, sampleRate }: PlaybackChunk,
+  ): void {
     const pcm = new Int16Array(data);
     const buffer = context.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
@@ -393,6 +396,7 @@ export class BrowserInterviewAudio {
 
   interruptPlayback(): void {
     this.playbackGeneration += 1;
+    this.playbackDrain = undefined;
     this.playbackQueue = [];
 
     for (const source of this.playbackSources) {

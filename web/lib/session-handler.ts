@@ -1,4 +1,5 @@
 import {
+  type AccessTokenScope,
   createAccessToken,
   getCookie,
   isWebRoom,
@@ -109,19 +110,14 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
 
     const now = Math.floor(Date.now() / 1_000);
 
-    const connectToken = await createAccessToken(secret, {
-      v: 1,
-      sub: room,
-      exp: now + CONNECT_TOKEN_TTL_SECONDS,
-      scope: "connect",
-    });
+    const signToken = (scope: AccessTokenScope, ttl: number) =>
+      createAccessToken(secret, { v: 1, sub: room, exp: now + ttl, scope });
 
-    const reportToken = await createAccessToken(secret, {
-      v: 1,
-      sub: room,
-      exp: now + REPORT_TOKEN_TTL_SECONDS,
-      scope: "report",
-    });
+    const [connectToken, reportToken, ownerToken] = await Promise.all([
+      signToken("connect", CONNECT_TOKEN_TTL_SECONDS),
+      signToken("report", REPORT_TOKEN_TTL_SECONDS),
+      requestedRoom ? undefined : signToken("owner", SESSION_OWNER_TTL_SECONDS),
+    ]);
 
     const response = json({
       room,
@@ -129,16 +125,9 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
       expiresAt: (now + CONNECT_TOKEN_TTL_SECONDS) * 1_000,
     });
 
-    if (!requestedRoom) {
-      const ownerCookie = await createAccessToken(secret, {
-        v: 1,
-        sub: room,
-        exp: now + SESSION_OWNER_TTL_SECONDS,
-        scope: "owner",
-      });
-
+    if (ownerToken) {
       const serializedOwnerCookie = serializeSessionOwnerCookie(
-        ownerCookie,
+        ownerToken,
         room,
         SESSION_OWNER_TTL_SECONDS,
       );

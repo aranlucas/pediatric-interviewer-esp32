@@ -21,7 +21,7 @@ class FakeNode implements AudioGraphNode {
 class FakeSource extends FakeNode implements PlaybackSource {
   buffer: PlaybackSource["buffer"] = null;
   onended: PlaybackSource["onended"] = null;
-  start = vi.fn();
+  start = vi.fn<PlaybackSource["start"]>();
   stop = vi.fn();
   finish() {
     this.onended?.(new Event("ended"));
@@ -171,6 +171,42 @@ describe("BrowserInterviewAudio microphone gating", () => {
     expect(track.enabled).toBe(false);
     source.finish();
     expect(track.enabled).toBe(true);
+  });
+
+  it("schedules a burst of examiner frames in arrival order after playback resumes", async () => {
+    const { audio, source, context } = await startedAudio();
+    const resumed = Promise.withResolvers<void>();
+    context.resume.mockReturnValueOnce(resumed.promise);
+    const first = audio.playPcm16(new ArrayBuffer(48_000));
+    const second = audio.playPcm16(new ArrayBuffer(24_000));
+
+    expect(source.start).not.toHaveBeenCalled();
+    resumed.resolve();
+    await Promise.all([first, second]);
+
+    // One second of 24 kHz mono PCM16 must play before the second frame starts.
+    expect(source.start).toHaveBeenCalledTimes(2);
+    const [[firstStart], [secondStart]] = source.start.mock.calls;
+    expect(secondStart - firstStart).toBeCloseTo(1);
+  });
+
+  it("discards interrupted audio without clearing frames from the next turn", async () => {
+    const { audio, source, context } = await startedAudio();
+    const interrupted = Promise.withResolvers<void>();
+    const current = Promise.withResolvers<void>();
+    context.resume.mockReturnValueOnce(interrupted.promise).mockReturnValueOnce(current.promise);
+    const oldFrame = audio.playPcm16(new ArrayBuffer(48_000));
+    audio.interruptPlayback();
+    const nextFrame = audio.playPcm16(new ArrayBuffer(24_000));
+
+    interrupted.resolve();
+    await oldFrame;
+    expect(source.start).not.toHaveBeenCalled();
+
+    current.resolve();
+    await nextFrame;
+    expect(source.start).toHaveBeenCalledOnce();
+    expect(source.buffer?.duration).toBe(0.5);
   });
 
   it("commits an answer after five seconds of silence", async () => {

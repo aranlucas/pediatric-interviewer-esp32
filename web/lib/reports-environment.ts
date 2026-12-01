@@ -1,5 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+import { reportDateFormatter } from "./report-search";
+
 export const DEFAULT_REPORTS_TIMEZONE = "America/Los_Angeles";
 
 export type ReportsEnv = CloudflareEnv & {
@@ -23,7 +25,7 @@ export function reportsTimezone(env: ReportsEnv): string {
   const timezone = configuredTimezone ? configuredTimezone : DEFAULT_REPORTS_TIMEZONE;
 
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+    reportDateFormatter(timezone);
 
     return timezone;
   } catch {
