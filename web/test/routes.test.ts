@@ -48,10 +48,9 @@ describe("session token route", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("Set-Cookie")).toContain(`${REPORT_TOKEN_COOKIE}=`);
-    const setCookie = response.headers.get("Set-Cookie") ?? "";
-    expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
-    expect(response.headers.get("Set-Cookie")).toContain("SameSite=Strict");
+    const cookies = response.headers.getSetCookie();
+    const reportCookie = cookies.find((cookie) => cookie.startsWith(`${REPORT_TOKEN_COOKIE}=`));
+    assert(reportCookie);
 
     const payload = z
       .object({ expiresAt: z.number(), room: z.string(), token: z.string() })
@@ -62,11 +61,18 @@ describe("session token route", () => {
     await expect(verifyAccessToken(payload.token, SECRET, "connect")).resolves.toMatchObject({
       sub: payload.room,
     });
-    const ownerCookieName = sessionOwnerCookieName(payload.room);
-    assert(ownerCookieName);
-    const ownerCookie = setCookie.match(new RegExp(`${ownerCookieName}=([^;]+)`, "u"))?.[1];
-    expect(ownerCookie).toBeTruthy();
-    await expect(verifyAccessToken(ownerCookie, SECRET, "owner")).resolves.toMatchObject({
+    const ownerCookieName = `__Host-angry-cat-owner-${payload.room.slice(4)}`;
+    const ownerCookie = cookies.find((cookie) => cookie.startsWith(`${ownerCookieName}=`));
+    assert(ownerCookie);
+
+    for (const cookie of [reportCookie, ownerCookie]) {
+      expect(cookie.split("; ").slice(1)).toEqual(
+        expect.arrayContaining(["Max-Age=7200", "Path=/", "Secure", "HttpOnly", "SameSite=Strict"]),
+      );
+    }
+
+    const ownerToken = ownerCookie.split(";")[0].slice(ownerCookieName.length + 1);
+    await expect(verifyAccessToken(ownerToken, SECRET, "owner")).resolves.toMatchObject({
       sub: payload.room,
     });
     expect(limit).toHaveBeenCalledWith({ key: "192.0.2.10" });
@@ -111,7 +117,7 @@ describe("session token route", () => {
         method: "POST",
         headers: {
           Origin: "https://oral.example",
-          Cookie: `${ownerCookieName}=${ownerToken}`,
+          Cookie: `other=ignored; ${ownerCookieName}=${ownerToken}`,
         },
       }),
     );
@@ -207,7 +213,7 @@ describe("private report proxy", () => {
 
     const response = await getReport(
       new Request(`https://oral.example/api/reports/${REPORT_ID}?kind=report`, {
-        headers: { Cookie: `${REPORT_TOKEN_COOKIE}=${reportToken}` },
+        headers: { Cookie: `other=ignored; ${REPORT_TOKEN_COOKIE}=${reportToken}` },
       }),
       { params: Promise.resolve({ reportId: REPORT_ID }) },
     );
@@ -221,6 +227,13 @@ describe("private report proxy", () => {
   });
 
   it("rejects a missing report cookie without calling the service binding", async () => {
+    const reportToken = await createAccessToken(SECRET, {
+      v: 1,
+      sub: ROOM,
+      exp: Math.floor(Date.now() / 1_000) + 300,
+      scope: "report",
+    });
+
     const serviceFetch = vi.fn<(request: Request) => Promise<Response>>();
     getCloudflareContext.mockResolvedValue({
       env: {
@@ -230,7 +243,9 @@ describe("private report proxy", () => {
     });
 
     const response = await getReport(
-      new Request(`https://oral.example/api/reports/${REPORT_ID}?kind=report`),
+      new Request(`https://oral.example/api/reports/${REPORT_ID}?kind=report`, {
+        headers: { Cookie: `other=${reportToken}` },
+      }),
       { params: Promise.resolve({ reportId: REPORT_ID }) },
     );
 

@@ -15,8 +15,6 @@ import {
 } from "./interview-content";
 import { workerLog } from "./log";
 
-export { reportObjectKeys } from "./report-artifacts";
-
 /** Legacy/device default. Individual web sessions can override this value. */
 export const INTERVIEW_QUESTION_COUNT = DEFAULT_INTERVIEW_QUESTION_COUNT;
 

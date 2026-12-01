@@ -38,7 +38,7 @@ function base64UrlDecode(value: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function hmacKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
+function hmacKey(secret: string, usages: Array<"sign" | "verify">): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),

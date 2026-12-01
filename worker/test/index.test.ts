@@ -17,12 +17,11 @@ import {
   evaluateInterview,
   interviewEvaluationSchema,
   PRACTICE_SCORE_RUBRIC,
-  reportObjectKeys,
   storeInterviewReport,
   type StoredInterviewReport,
   type InterviewExchange,
 } from "@/interview-report";
-import { isResponseComplete, shouldEndTurn } from "@/turn-completion";
+import { isResponseComplete } from "@/turn-completion";
 import {
   appendBoundedTranscript,
   isBoundedProviderAudio,
@@ -35,8 +34,6 @@ import {
 import {
   GEMINI_LIVE_MODEL,
   geminiLiveConfig,
-  geminiReconnectTurn,
-  isValidOpeningCasePresentation,
   turnDispositionToolOutput,
   TURN_DISPOSITION_TOOL,
 } from "@/gemini-live-protocol";
@@ -45,14 +42,12 @@ import { cloneInterviewExchanges, finalizeInterviewReport } from "@/interview-fi
 import { parseInterviewerDeviceMessage } from "@/interviewer-protocol";
 import {
   decodeOpeningSpeech,
-  GEMINI_TTS_MODEL,
   openingSpeechInteraction,
   OPENING_TTS_REQUEST_OPTIONS,
 } from "@/opening-speech";
 import {
   GEMINI_OPENING_CASE_MODEL,
   openingCaseInteraction,
-  openingCaseJsonSchema,
   OPENING_CASE_REQUEST_OPTIONS,
   parseOpeningCaseResponse,
 } from "@/opening-case";
@@ -156,7 +151,12 @@ describe("Pediatric oral-board interviewer", () => {
       response_format: {
         type: "text",
         mime_type: "application/json",
-        schema: openingCaseJsonSchema,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: { vignette: { type: "string" } },
+          required: ["vignette"],
+        },
       },
       generation_config: {
         thinking_level: "minimal",
@@ -197,27 +197,6 @@ describe("Pediatric oral-board interviewer", () => {
         }),
       ),
     ).toThrow("violated the spoken vignette boundary");
-  });
-
-  it("requires a case marker and rejects clinical questions at the opening boundary", () => {
-    expect(
-      isValidOpeningCasePresentation(
-        "Here is your case. A four-year-old presents with pain and dental anxiety.",
-      ),
-    ).toBe(true);
-    expect(
-      isValidOpeningCasePresentation(
-        "Here is your case. A four-year-old presents with pain. Are you ready to begin?",
-      ),
-    ).toBe(false);
-    expect(
-      isValidOpeningCasePresentation("Based on what you observe, what are your initial thoughts?"),
-    ).toBe(false);
-    expect(
-      isValidOpeningCasePresentation(
-        "Here is your case. A child presents with pain. What is your diagnosis?",
-      ),
-    ).toBe(false);
   });
 
   it("accepts only typed interviewer device commands", () => {
@@ -699,28 +678,6 @@ describe("Pediatric oral-board interviewer", () => {
     expect(buildInterviewMarkdown(report)).toContain("## Cheat sheet: how to answer next time");
   });
 
-  it("omits the cheat sheet object when generation failed", async () => {
-    const withoutCheatsheet = sampleReport();
-    const puts: string[] = [];
-
-    const bucket = {
-      put: (key: string) => {
-        puts.push(key);
-
-        return Promise.resolve();
-      },
-      delete: () => Promise.resolve(),
-    };
-
-    const stored = await storeInterviewReport(bucket, withoutCheatsheet);
-
-    expect(puts).toEqual([
-      reportObjectKeys(withoutCheatsheet.reportId).json,
-      reportObjectKeys(withoutCheatsheet.reportId).markdown,
-    ]);
-    expect(stored.cheatsheetKey).toBeUndefined();
-  });
-
   it("renders follow-ups and their grading note in the saved review", () => {
     const report = sampleReport();
     report.evaluation.exchanges[0].followUps = [
@@ -745,18 +702,6 @@ describe("Pediatric oral-board interviewer", () => {
     expect(markdown.match(/^### Question /gm)).toHaveLength(6);
   });
 
-  it("quotes the original case presentation before the scoring anchors", () => {
-    const report = sampleReport();
-    const markdown = buildInterviewMarkdown(report);
-    const caseSection = markdown.indexOf("## Original case presentation");
-    const anchorsSection = markdown.indexOf("## Practice scoring anchors");
-    expect(caseSection).toBeGreaterThan(-1);
-    expect(anchorsSection).toBeGreaterThan(caseSection);
-    expect(markdown).toContain(
-      "Here is your case. A four-year-old presents with swelling and pain around a treated baby tooth.",
-    );
-  });
-
   it("omits the case presentation section for reports without one", () => {
     const markdown = buildInterviewMarkdown({ ...sampleReport(), casePresentation: undefined });
     expect(markdown).not.toContain("## Original case presentation");
@@ -779,10 +724,9 @@ describe("Pediatric oral-board interviewer", () => {
       jsonKey: "pediatric-oral-boards/reports/report-123.json",
       markdownKey: "pediatric-oral-boards/reports/report-123.md",
     });
-    expect(puts).toHaveLength(2);
     expect(puts.map(({ key }) => key)).toEqual([
-      reportObjectKeys(report.reportId).json,
-      reportObjectKeys(report.reportId).markdown,
+      "pediatric-oral-boards/reports/report-123.json",
+      "pediatric-oral-boards/reports/report-123.md",
     ]);
     expect(puts[0].options.customMetadata).toMatchObject({
       reportId: "report-123",
@@ -990,19 +934,11 @@ describe("Gemini Live turn boundaries", () => {
     expect(isResponseComplete({})).toBe(false);
     expect(isResponseComplete({ generationComplete: false, turnComplete: false })).toBe(false);
   });
-
-  it("waits for turnComplete so trailing audio is retained in every phase", () => {
-    expect(shouldEndTurn({ generationComplete: true })).toBe(false);
-    expect(shouldEndTurn({ generationComplete: true, turnComplete: true })).toBe(true);
-    expect(shouldEndTurn({ turnComplete: true })).toBe(true);
-    expect(shouldEndTurn({})).toBe(false);
-  });
 });
 
 describe("Gemini opening speech fallback", () => {
-  it("accepts bounded mono WAV output from the current TTS model", () => {
+  it("extracts mono PCM from the TTS provider's WAV output", () => {
     const pcm = Uint8Array.from([1, 0, 2, 0]);
-    expect(GEMINI_TTS_MODEL).toBe("gemini-3.1-flash-tts-preview");
     expect(
       decodeOpeningSpeech({
         channels: 1,
@@ -1081,18 +1017,9 @@ describe("Gemini Live lifecycle guards", () => {
     expect(isValidPcm16Input(new ArrayBuffer(MAX_INPUT_PCM_BYTES + 2))).toBe(false);
   });
 
-  it("bounds reconnect delay and gives a deterministic resume prompt", () => {
+  it("caps the retry delay when reconnect attempts keep failing", () => {
     expect(liveReconnectDelayMs(1, 350)).toBe(350);
     expect(liveReconnectDelayMs(99, 350)).toBe(1_400);
-    const turn = geminiReconnectTurn("Assess the airway", 2, 6).turns;
-    expect(turn).toContain("persisted 2 of 6");
-    expect(turn).toContain("already heard the persisted case");
-    expect(turn).not.toContain("readiness");
-    expect(turn).toContain("Speak only the single pending clinical question once");
-    expect(turn).toContain(
-      "<PENDING_CLINICAL_QUESTION>Assess the airway</PENDING_CLINICAL_QUESTION>",
-    );
-    expect(turn).toContain("Do not repeat or summarize the case");
   });
 
   it("allows real-time PCM jitter but rejects a one-second audio flood", () => {

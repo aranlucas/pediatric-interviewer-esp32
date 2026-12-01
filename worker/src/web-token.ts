@@ -19,8 +19,6 @@ export type WebTokenPayload = {
   scope: WebTokenScope;
 };
 
-export type WebTokenClaims = Omit<WebTokenPayload, "v">;
-
 export type WebTokenVerificationOptions = {
   now?: number;
   scope?: WebTokenScope;
@@ -28,16 +26,6 @@ export type WebTokenVerificationOptions = {
 };
 
 export type InterviewerLobbyKind = "device" | "web";
-
-function encodeBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-
-  for (const byte of bytes) {
-    binary += String.fromCodePoint(byte);
-  }
-
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
-}
 
 function decodeBase64Url(value: string): Uint8Array | null {
   if (!value || !/^[A-Za-z0-9_-]+$/u.test(value) || value.length % 4 === 1) {
@@ -57,13 +45,6 @@ function decodeBase64Url(value: string): Uint8Array | null {
   }
 }
 
-function importSigningKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", TOKEN_ENCODER.encode(secret), HMAC_ALGORITHM, false, [
-    "sign",
-    "verify",
-  ]);
-}
-
 const webTokenClaimsSchema = z.object({
   sub: z.string().min(1).max(MAX_SUBJECT_LENGTH),
   exp: z
@@ -72,28 +53,6 @@ const webTokenClaimsSchema = z.object({
     .refine((value) => value > 0),
   scope: z.enum(["connect", "report"]),
 });
-
-function validClaims(claims: WebTokenClaims): boolean {
-  return webTokenClaimsSchema.safeParse(claims).success;
-}
-
-/**
- * Signs the compact two-part token used by the browser-facing Worker surface.
- * The caller is responsible for choosing an expiry appropriate to the flow.
- */
-export async function signWebToken(claims: WebTokenClaims, secret: string): Promise<string> {
-  if (!secret || !validClaims(claims)) {
-    throw new Error("Invalid web token claims.");
-  }
-
-  const payload: WebTokenPayload = { v: 1, ...claims };
-  const encodedPayload = encodeBase64Url(TOKEN_ENCODER.encode(JSON.stringify(payload)));
-  const key = await importSigningKey(secret);
-
-  const signature = await crypto.subtle.sign("HMAC", key, TOKEN_ENCODER.encode(encodedPayload));
-
-  return `${encodedPayload}.${encodeBase64Url(new Uint8Array(signature))}`;
-}
 
 /**
  * Verifies signature, version, expiry, scope, and (when supplied) subject.
@@ -146,7 +105,14 @@ export async function verifyWebToken(
   let signatureValid = false;
 
   try {
-    const key = await importSigningKey(secret);
+    const key = await crypto.subtle.importKey(
+      "raw",
+      TOKEN_ENCODER.encode(secret),
+      HMAC_ALGORITHM,
+      false,
+      ["verify"],
+    );
+
     signatureValid = await crypto.subtle.verify(
       "HMAC",
       key,

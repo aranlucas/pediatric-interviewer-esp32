@@ -285,5 +285,17 @@ describe("interviewer public lifecycle protocol", () => {
     expect(active.frames).toContainEqual(
       expect.objectContaining({ type: "turn_complete", answerCount: 0 }),
     );
+    expect(active.frames).toContainEqual({
+      type: "transcript_end",
+      role: "assistant",
+      text: "What would you do first?",
+    });
+    expect(interviewer.state).toMatchObject({
+      openingStage: "complete",
+      casePresentation: CASE,
+      currentQuestion: "What would you do first?",
+      exchanges: [],
+    });
+    expect(live.sendRealtimeInput).toHaveBeenCalledTimes(2);
   });
 });
