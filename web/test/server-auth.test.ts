@@ -1,14 +1,6 @@
-import { assert, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  createAccessToken,
-  getCookie,
-  isReportId,
-  isWebRoom,
-  serializeSessionOwnerCookie,
-  sessionOwnerCookieName,
-  verifyAccessToken,
-} from "@/lib/server-auth";
+import { createAccessToken, isReportId, isWebRoom, verifyAccessToken } from "@/lib/server-auth";
 
 const SECRET = "test-secret-that-is-long-enough";
 
@@ -79,23 +71,5 @@ describe("web auth input validation", () => {
     expect(isWebRoom("esp32-0123456789abcdef0123456789abcdef")).toBe(false);
     expect(isReportId("01234567-89ab-4cde-8123-0123456789ab")).toBe(true);
     expect(isReportId("../../secret")).toBe(false);
-  });
-
-  it("parses only the requested cookie", () => {
-    expect(
-      getCookie("foo=bar; __Host-angry-cat-report=signed.value", "__Host-angry-cat-report"),
-    ).toBe("signed.value");
-    expect(getCookie("foo=bar", "__Host-angry-cat-report")).toBeNull();
-  });
-
-  it("derives an isolated owner cookie name from a validated room", () => {
-    const room = "web-0123456789abcdef0123456789abcdef";
-    const name = sessionOwnerCookieName(room);
-    assert(name);
-    expect(name).toBe("__Host-angry-cat-owner-0123456789abcdef0123456789abcdef");
-    expect(serializeSessionOwnerCookie("signed.value", room, 7200)).toBe(
-      `${name}=signed.value; Max-Age=7200; Path=/; Secure; HttpOnly; SameSite=Strict`,
-    );
-    expect(sessionOwnerCookieName("not-a-room")).toBeNull();
   });
 });

@@ -123,22 +123,6 @@ export function averageScore(evaluation?: Evaluation): number | null {
   );
 }
 
-export function outcomeLabel(outcome?: Evaluation["outcome"]): string {
-  if (outcome === "pass") {
-    return "Pass";
-  }
-
-  if (outcome === "borderline") {
-    return "Borderline";
-  }
-
-  if (outcome === "not_yet") {
-    return "Not yet";
-  }
-
-  return "Pending";
-}
-
 export function questionCountForSelection(requested: number, topicCount: number): number {
   return Math.min(MAX_QUESTIONS, Math.max(MIN_QUESTIONS, topicCount, Math.trunc(requested)));
 }

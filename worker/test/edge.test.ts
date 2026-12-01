@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createWorker, type AgentRouter, type WorkerEnv, type ReportObject } from "@/edge-handler";
+import { createAccessToken } from "../../web/lib/server-auth";
 
 const routeAgentRequest = vi.fn<AgentRouter<WorkerEnv>>();
 
 const worker = createWorker(routeAgentRequest);
-
-import { signWebToken } from "@/web-token";
 
 const DEVICE_TOKEN = "device-test-secret";
 
@@ -120,14 +119,12 @@ describe("Worker edge contract", () => {
   });
 
   it("serves a report only when the signed subject matches its R2 session", async () => {
-    const reportToken = await signWebToken(
-      {
-        sub: WEB_ROOM,
-        exp: Math.floor(Date.now() / 1_000) + 300,
-        scope: "report",
-      },
-      WEB_TOKEN_SECRET,
-    );
+    const reportToken = await createAccessToken(WEB_TOKEN_SECRET, {
+      v: 1,
+      sub: WEB_ROOM,
+      exp: Math.floor(Date.now() / 1_000) + 300,
+      scope: "report",
+    });
 
     const authorized = await worker.fetch(
       new Request(`https://worker.example/interviewer/reports/${REPORT_ID}.md`, {
@@ -166,21 +163,21 @@ describe("Worker edge contract", () => {
   });
 
   it("requires both exact origin and room-scoped connect token for web upgrades", async () => {
-    routeAgentRequest.mockImplementation((request, _env, options) =>
-      options.onBeforeConnect(request, {
+    routeAgentRequest.mockImplementation(async (request, _env, options) => {
+      const rejection = await options.onBeforeConnect(request, {
         className: "PEDIATRIC_INTERVIEWER",
         name: WEB_ROOM,
-      }),
-    );
+      });
 
-    const connectToken = await signWebToken(
-      {
-        sub: WEB_ROOM,
-        exp: Math.floor(Date.now() / 1_000) + 90,
-        scope: "connect",
-      },
-      WEB_TOKEN_SECRET,
-    );
+      return rejection ?? new Response(null, { status: 204 });
+    });
+
+    const connectToken = await createAccessToken(WEB_TOKEN_SECRET, {
+      v: 1,
+      sub: WEB_ROOM,
+      exp: Math.floor(Date.now() / 1_000) + 90,
+      scope: "connect",
+    });
 
     const url = `https://worker.example/agents/pediatric-interviewer/${WEB_ROOM}?token=${connectToken}`;
 
@@ -198,7 +195,7 @@ describe("Worker edge contract", () => {
       testEnv(),
     );
 
-    expect(allowed.status).toBe(404);
+    expect(allowed.status).toBe(204);
     expect(denied.status).toBe(403);
   });
 });

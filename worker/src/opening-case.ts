@@ -23,7 +23,7 @@ export const OPENING_CASE_REQUEST_OPTIONS = {
   maxRetries: 1,
 } as const;
 
-export const openingCaseJsonSchema = {
+const openingCaseJsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {

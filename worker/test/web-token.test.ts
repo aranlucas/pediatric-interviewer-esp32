@@ -1,86 +1,62 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  interviewerLobbyKind,
-  isAllowedWebOrigin,
-  signWebToken,
-  verifyWebToken,
-} from "@/web-token";
+import { interviewerLobbyKind, isAllowedWebOrigin, verifyWebToken } from "@/web-token";
+import { createAccessToken } from "../../web/lib/server-auth";
 
 const SECRET = "test-web-token-secret-that-is-long-enough";
 
 const NOW = 1_800_000_000;
 
+const ROOM = "web-0123456789abcdef0123456789abcdef";
+
 const CROSS_RUNTIME_CONNECT_TOKEN =
   "eyJ2IjoxLCJzdWIiOiJ3ZWItMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJleHAiOjE4MDAwMDAwNjAsInNjb3BlIjoiY29ubmVjdCJ9.wxFQDOYnvGHheuHtQc9M_KbwtJI7PqLYy7gNcTfovLw";
 
 describe("signed web tokens", () => {
-  it("round-trips the exact versioned payload and compact format", async () => {
-    const token = await signWebToken(
-      { sub: "web-0123456789abcdef0123456789abcdef", exp: NOW + 60, scope: "connect" },
-      SECRET,
-    );
-
-    expect(token.split(".")).toHaveLength(2);
+  it("accepts the web token broker's deterministic compatibility fixture", async () => {
     await expect(
-      verifyWebToken(token, SECRET, {
+      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, {
         now: NOW,
         scope: "connect",
-        subject: "web-0123456789abcdef0123456789abcdef",
+        subject: ROOM,
       }),
     ).resolves.toEqual({
       v: 1,
-      sub: "web-0123456789abcdef0123456789abcdef",
+      sub: ROOM,
       exp: NOW + 60,
       scope: "connect",
     });
   });
 
-  it("matches the web token broker's deterministic compatibility fixture", async () => {
-    await expect(
-      signWebToken(
-        {
-          sub: "web-0123456789abcdef0123456789abcdef",
-          exp: NOW + 60,
-          scope: "connect",
-        },
-        SECRET,
-      ),
-    ).resolves.toBe(CROSS_RUNTIME_CONNECT_TOKEN);
-  });
-
   it("rejects expired tokens", async () => {
-    const token = await signWebToken(
-      { sub: "web-0123456789abcdef0123456789abcdef", exp: NOW - 1, scope: "connect" },
-      SECRET,
-    );
-
-    await expect(verifyWebToken(token, SECRET, { now: NOW })).resolves.toBeNull();
+    await expect(
+      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, { now: NOW + 60 }),
+    ).resolves.toBeNull();
   });
 
   it("rejects tampered payloads and signatures", async () => {
-    const token = await signWebToken(
-      { sub: "web-0123456789abcdef0123456789abcdef", exp: NOW + 60, scope: "connect" },
-      SECRET,
-    );
+    const changedToken = await createAccessToken(SECRET, {
+      v: 1,
+      sub: ROOM,
+      exp: NOW + 90,
+      scope: "connect",
+    });
 
-    const [payload, signature] = token.split(".");
-    const tamperedPayload = `${payload.slice(0, -1)}${payload.endsWith("A") ? "B" : "A"}.${signature}`;
-    const tamperedSignature = `${payload}.${signature.slice(0, -1)}${signature.endsWith("A") ? "B" : "A"}`;
+    const [payload, signature] = CROSS_RUNTIME_CONNECT_TOKEN.split(".");
+    const [changedPayload] = changedToken.split(".");
+    const tamperedPayload = `${changedPayload}.${signature}`;
+    const tamperedSignature = `${payload}.${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
 
     await expect(verifyWebToken(tamperedPayload, SECRET, { now: NOW })).resolves.toBeNull();
     await expect(verifyWebToken(tamperedSignature, SECRET, { now: NOW })).resolves.toBeNull();
   });
 
   it("enforces scope and subject constraints", async () => {
-    const token = await signWebToken(
-      { sub: "web-0123456789abcdef0123456789abcdef", exp: NOW + 60, scope: "connect" },
-      SECRET,
-    );
-
-    await expect(verifyWebToken(token, SECRET, { now: NOW, scope: "report" })).resolves.toBeNull();
     await expect(
-      verifyWebToken(token, SECRET, {
+      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, { now: NOW, scope: "report" }),
+    ).resolves.toBeNull();
+    await expect(
+      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, {
         now: NOW,
         scope: "connect",
         subject: "web-fedcba9876543210fedcba9876543210",

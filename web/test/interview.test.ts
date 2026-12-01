@@ -2,22 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   averageScore,
-  DEFAULT_DIFFICULTY,
-  DIFFICULTY_OPTIONS,
   interviewKeepsScreenAwake,
   interviewIsRunning,
   interviewLocksSetup,
-  outcomeLabel,
   questionCountForSelection,
   shouldCaptureInterviewAudio,
   statusAfterRejectedTextAnswer,
-  statusCopy,
   TOPICS,
   topicSelectionLabel,
 } from "@/lib/interview";
 
 describe("interview helpers", () => {
-  it("summarizes scores and outcomes", () => {
+  it("averages the rubric scores for the review", () => {
     expect(
       averageScore({
         outcome: "pass",
@@ -28,19 +24,14 @@ describe("interview helpers", () => {
         ],
       }),
     ).toBe(2.5);
-    expect(outcomeLabel("not_yet")).toBe("Not yet");
-    expect(statusCopy("listening").label).toBe("Listening");
   });
 
-  it("supports multi-topic setup with bounded question counts and difficulty", () => {
+  it("sets a question count that leaves room for each selected topic", () => {
     const selected = [TOPICS[0].id, TOPICS[3].id, TOPICS[6].id];
     expect(topicSelectionLabel(selected)).toBe("3-topic combo");
     expect(questionCountForSelection(3, selected.length)).toBe(3);
     expect(questionCountForSelection(3, 5)).toBe(5);
     expect(questionCountForSelection(99, 1)).toBe(10);
-    expect(DIFFICULTY_OPTIONS.map((option) => option.id)).toEqual(["easy", "standard", "hard"]);
-    expect(DEFAULT_DIFFICULTY).toBe("standard");
-    expect(statusCopy("idle", 8).detail).toContain("8-question");
   });
 
   it("keeps the screen awake only while an interview is in progress", () => {

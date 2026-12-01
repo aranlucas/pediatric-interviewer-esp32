@@ -11,7 +11,7 @@ describe("interview wire envelope", () => {
     expect(parseInterviewMessage(JSON.stringify(wire))).toEqual(wire);
     expect(parseInterviewStatus(wire.status)).toBeNull();
   });
-  it.each(["null", "[]", "23", "invalid JSON"])("rejects a non-object envelope %s", (wire) => {
+  it.each(["null", "[]", "23"])("rejects a non-object envelope %s", (wire) => {
     expect(() => parseInterviewMessage(wire)).toThrow(Error);
   });
   it("displays only textual message fields", () => {

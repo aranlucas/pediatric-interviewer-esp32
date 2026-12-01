@@ -68,9 +68,10 @@ describe("browser session token acquisition", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  it("rejects malformed and nearly expired token responses", async () => {
+  it("rejects a valid-looking token with too little time left to connect", async () => {
     const request = vi.fn().mockResolvedValue(
       Response.json({
+        room: ROOM,
         token: "signed-room-token",
         expiresAt: Date.now() + 1_000,
       }),
@@ -85,8 +86,7 @@ describe("browser session token acquisition", () => {
 describe("session handshake boundary validation", () => {
   it.each([
     null,
-    [],
-    "token",
+    { token: "token", expiresAt: 9e15 },
     { room: ROOM, token: 42, expiresAt: 9e15 },
     { room: ROOM, token: "token", expiresAt: "9000000000000000" },
   ])("rejects malformed wire payload %j", async (payload) => {

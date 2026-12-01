@@ -35,6 +35,7 @@ test("secure setup failure can be retried into a configurable interview", async 
   await expect(screen.getByRole("combobox", "Questions")).toHaveValue("3");
   await screen.getByRole("link", "Privacy and data use").click();
   await expect(screen.getByRole("heading", "Privacy and data use")).toBeVisible();
+  await expect(screen.getByRole("main")).toContainText("Do not enter protected health information");
   await screen.getByRole("link", "Back to the interviewer").click();
   await expect(screen.getByRole("complementary", "Study topics")).toBeVisible();
 });

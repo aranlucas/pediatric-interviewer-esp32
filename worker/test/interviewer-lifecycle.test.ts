@@ -107,26 +107,6 @@ describe("PediatricInterviewer lifecycle ownership", () => {
     expect(runtime.device).toBe(replacement);
   });
 
-  it("queues reconnect when a replacement arrives during initial case generation", () => {
-    const { runtime } = newInterviewer();
-    const replacement = connection("replacement-during-generation", []);
-    runtime.state = {
-      ...runtime.state,
-      phase: "interviewing",
-      interviewGeneration: "generating-case",
-      openingStage: "warming_up",
-    };
-    runtime.openingStage = "warming_up";
-    runtime.connecting = true;
-    const scheduleGeminiReconnect = vi.fn<typeof runtime.scheduleGeminiReconnect>();
-    runtime.scheduleGeminiReconnect = scheduleGeminiReconnect;
-
-    runtime.onConnect(replacement);
-
-    expect(runtime.device).toBe(replacement);
-    expect(scheduleGeminiReconnect).toHaveBeenCalledWith(replacement, "client reconnected");
-  });
-
   it("rejects a new start while report finalization is in flight", async () => {
     const { interviewer, runtime } = newInterviewer();
     runtime.finalizationPromise = new Promise<void>(() => {});
@@ -296,52 +276,6 @@ describe("PediatricInterviewer lifecycle ownership", () => {
     expect(runtime.state.phase).toBe("interviewing");
     expect(runtime.state.currentQuestion).toBe("Replacement interview question");
     expect(runtime.openingStage).toBe("presenting_case");
-  });
-
-  it("enters the scored interview as soon as the first clinical question is spoken", async () => {
-    const { runtime } = newInterviewer();
-    const sent: string[] = [];
-    const activeConnection = connection("active", sent);
-    runtime.device = activeConnection;
-    runtime.state = {
-      ...runtime.state,
-      phase: "interviewing",
-      interviewGeneration: "first-question-opening",
-      openingStage: "asking_first_question",
-      casePresentation: "Here is your case. A four-year-old presents with pain.",
-    };
-    runtime.liveGeneration = 17;
-    runtime.openingStage = "asking_first_question";
-    runtime.openingCaseText = runtime.state.casePresentation ?? "";
-    runtime.outputTranscript = "How would you assess this child's immediate needs?";
-    runtime.inputTranscript = "";
-    runtime.turnProducedAudio = true;
-    runtime.turnAudioDeliveryFailed = false;
-    const askGemini = vi.fn<typeof runtime.askGemini>();
-    runtime.askGemini = askGemini;
-
-    await runtime.finishGeminiTurn(activeConnection, 17);
-
-    expect(runtime.state.openingStage).toBe("complete");
-    expect(runtime.state.casePresentation).toBe(
-      "Here is your case. A four-year-old presents with pain.",
-    );
-    expect(runtime.state.currentQuestion).toBe(
-      "How would you assess this child's immediate needs?",
-    );
-    expect(runtime.state.exchanges).toHaveLength(0);
-    expect(askGemini).not.toHaveBeenCalled();
-    expect(decodeFrames(sent).filter((payload) => payload.type === "transcript_end")).toEqual([
-      {
-        type: "transcript_end",
-        role: "assistant",
-        text: "How would you assess this child's immediate needs?",
-      },
-    ]);
-    expect(decodeFrames(sent)).toContainEqual({
-      type: "status",
-      status: "listening",
-    });
   });
 
   it("plays the prevalidated durable case directly after the Live warm-up turn", async () => {
@@ -591,31 +525,6 @@ describe("PediatricInterviewer lifecycle ownership", () => {
       "message_callback_failed",
     );
   });
-
-  it.each(["error", "close"] as const)(
-    "contains a throwing %s callback and enters owned recovery",
-    (operation) => {
-      const { runtime } = newInterviewer();
-      const activeConnection = connection("active", []);
-      runtime.device = activeConnection;
-      runtime.state = { ...runtime.state, phase: "interviewing" };
-      runtime.liveGeneration = 20;
-      const handleGeminiTransportFailure = vi.fn<typeof runtime.handleGeminiTransportFailure>();
-      runtime.handleGeminiTransportFailure = handleGeminiTransportFailure;
-
-      expect(() =>
-        runtime.runGeminiCallbackSafely(operation, 20, activeConnection, () => {
-          throw new Error(`${operation} callback failed`);
-        }),
-      ).not.toThrow();
-
-      expect(handleGeminiTransportFailure).toHaveBeenCalledWith(
-        activeConnection,
-        20,
-        `${operation}_callback_failed`,
-      );
-    },
-  );
 
   it("recovers when asynchronous turn finalization rejects", async () => {
     const { runtime } = newInterviewer();

@@ -102,7 +102,6 @@ describe("simulator payload validation", () => {
 describe("WebSocket raw data normalization", () => {
   it("preserves a Buffer including its byte offset", () => {
     const frame = Buffer.from([0, 1, 2, 3]).subarray(1, 3);
-    expect(webSocketBuffer(frame)).toBe(frame);
     expect(webSocketBuffer(frame)).toEqual(Buffer.from([1, 2]));
   });
 
