@@ -62,6 +62,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: false # The ci job saves the shared workspace store.
           require-lockfile: true
       - name: Fixed source passes race regressions
         run: pnpm --dir web exec vitest run test/browser-audio.test.ts -t 'replacement startup'
@@ -102,6 +103,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: false
           require-lockfile: true
       - parallel:
           - name: Build real web app with loopback agent host
