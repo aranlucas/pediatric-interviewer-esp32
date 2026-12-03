@@ -12,7 +12,8 @@
     "lint:oxforge": "oxlint",
     "build": "pnpm -r build",
     "test": "vitest run",
-    "test:e2e": "e2e run"
+    "test:e2e": "e2e run",
+    "test:e2e:install": "node \"$(dirname \"$(node -p 'require.resolve(\"playwright-core/package.json\", { paths: [require.resolve(\"@e2e-dev/web\")] })')\")/cli.js\" install chromium --with-deps --only-shell"
   },
   "devDependencies": {
     "@aranlucas/oxforge": "^0.3.0",

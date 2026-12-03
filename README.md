@@ -63,3 +63,14 @@ Keep device tokens, provider credentials, and private interview reports out of G
 From the repository root, `pnpm test` runs the existing Worker and web Vitest
 suites. `pnpm build` builds both JavaScript packages; firmware still uses
 `make compile` and the native Arduino toolchain.
+
+To run the CI browser journey locally, use the engine's pinned headless Chromium
+and build the production web app for the loopback fixture. The install also
+provisions system libraries on Linux and may require `sudo`.
+
+```sh
+PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm test:e2e:install
+export NEXT_PUBLIC_AGENT_HOST=127.0.0.1:8787
+pnpm --dir web build
+pnpm test:e2e
+```
