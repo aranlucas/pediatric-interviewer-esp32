@@ -35,20 +35,17 @@ jobs:
           require-lockfile: true
 
       - name: Lint shared interview contract
-        run: pnpm exec oxlint shared
+        run: make ci-lint-shared
 
       - parallel:
           - name: Formatting
-            run: pnpm format:check
+            run: make ci-format
 
           - name: Worker test, check, and deploy dry run
-            run: cd worker && pnpm test && pnpm check && pnpm exec cf deploy --dry-run
+            run: make ci-worker
 
           - name: Web test, check, build, and deploy dry run
-            env:
-              WEB_TOKEN_SECRET: ci-only-not-a-production-secret-000000
-            run: cd web && pnpm test && pnpm check && pnpm build:worker && pnpm exec cf
-              deploy --prebuilt --dry-run
+            run: make ci-web
     if: ${{ github.event.pull_request.draft != true }}
 
   audio-regression-proof:
@@ -93,9 +90,6 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      NEXT_PUBLIC_AGENT_HOST: 127.0.0.1:8787
-      PLAYWRIGHT_SKIP_BROWSER_GC: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,12 +101,12 @@ jobs:
           require-lockfile: true
       - parallel:
           - name: Build real web app with loopback agent host
-            run: pnpm --dir web build
+            run: make ci-e2e-build
 
           - name: Install engine browser
-            run: pnpm test:e2e:install
+            run: make ci-e2e-install
       - name: Run deterministic browser journeys
-        run: pnpm test:e2e
+        run: make ci-e2e-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

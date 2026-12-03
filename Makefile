@@ -31,11 +31,43 @@ SIMULATOR_INTEGRATION_STAGE_ROOT := build/wokwi-integration-sketch
 SIMULATOR_INTEGRATION_SKETCH_DIR := $(SIMULATOR_INTEGRATION_STAGE_ROOT)/angry_cat_pediatric_interviewer
 SIMULATOR_FIXTURES := $(WOKWI_DIR)/fixtures
 PET_ATLAS ?= $(HOME)/.codex/pets/angry-cat/spritesheet.webp
-FORMAT_SOURCES := $(shell find $(SKETCH_DIR) -type f \( -name '*.ino' -o -name '*.cpp' -o -name '*.h' \) -not -name 'interviewer_config.h' -not -path '*/generated/*' -not -path '*/third_party/*' | sort)
+FORMAT_SOURCES = $(shell find $(SKETCH_DIR) -type f \( -name '*.ino' -o -name '*.cpp' -o -name '*.h' \) -not -name 'interviewer_config.h' -not -path '*/generated/*' -not -path '*/third_party/*' | sort)
 
 .PHONY: setup pet-assets format format-check tidy lint compile stage-simulator stage-simulator-integration compile-simulator compile-simulator-integration simulator-config-check simulate simulate-integration simulate-turn-complete simulate-integration-interactive wokwi-mcp upload monitor all
 
 all: compile
+
+.PHONY: ci ci-lint-shared ci-format ci-worker ci-web ci-e2e ci-e2e-build ci-e2e-install ci-e2e-test
+
+ci: ci-lint-shared
+	$(MAKE) -k ci-format ci-worker ci-web
+
+ci-lint-shared:
+	pnpm exec oxlint shared
+
+ci-format:
+	pnpm format:check
+
+ci-worker:
+	cd worker && pnpm test && pnpm check && pnpm exec cf deploy --dry-run
+
+ci-web: export WEB_TOKEN_SECRET := ci-only-not-a-production-secret-000000
+ci-web:
+	cd web && pnpm test && pnpm check && pnpm build:worker && pnpm exec cf deploy --prebuilt --dry-run
+
+ci-e2e: ci-e2e-build ci-e2e-install
+	$(MAKE) ci-e2e-test
+
+ci-e2e-build ci-e2e-test: export NEXT_PUBLIC_AGENT_HOST := 127.0.0.1:8787
+ci-e2e-build:
+	pnpm --dir web build
+
+ci-e2e-install: export PLAYWRIGHT_SKIP_BROWSER_GC := 1
+ci-e2e-install:
+	pnpm test:e2e:install
+
+ci-e2e-test:
+	pnpm test:e2e
 
 setup:
 	git submodule update --init --recursive
