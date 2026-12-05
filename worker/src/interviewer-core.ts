@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Connection } from "agents";
 import {
+  FunctionResponse,
+  LiveSendToolResponseParameters,
   type LiveConnectParameters,
   type LiveServerMessage,
   type Session,
@@ -596,7 +598,7 @@ export class InterviewerCore {
   }
 
   ensureLiveMetadataStore(): void {
-    void this.sql`CREATE TABLE IF NOT EXISTS pediatric_interviewer_live_metadata (
+    this.sql`CREATE TABLE IF NOT EXISTS pediatric_interviewer_live_metadata (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       interview_generation TEXT NOT NULL DEFAULT '',
       resumption_handle TEXT,
@@ -608,7 +610,7 @@ export class InterviewerCore {
     `;
 
     if (!columns.some((column) => column.name === "interview_generation")) {
-      void this.sql`
+      this.sql`
         ALTER TABLE pediatric_interviewer_live_metadata
         ADD COLUMN interview_generation TEXT NOT NULL DEFAULT ''
       `;
@@ -650,7 +652,7 @@ export class InterviewerCore {
 
     try {
       this.ensureLiveMetadataStore();
-      void this.sql`
+      this.sql`
         INSERT OR REPLACE INTO pediatric_interviewer_live_metadata
           (id, interview_generation, resumption_handle, updated_at)
         VALUES (1, ${interviewGeneration}, ${handle}, ${Date.now()})
@@ -672,12 +674,12 @@ export class InterviewerCore {
       this.ensureLiveMetadataStore();
 
       if (interviewGeneration) {
-        void this.sql`
+        this.sql`
           DELETE FROM pediatric_interviewer_live_metadata
           WHERE id = 1 AND interview_generation = ${interviewGeneration}
         `;
       } else {
-        void this.sql`DELETE FROM pediatric_interviewer_live_metadata WHERE id = 1`;
+        this.sql`DELETE FROM pediatric_interviewer_live_metadata WHERE id = 1`;
       }
 
       return true;
@@ -2354,15 +2356,18 @@ export class InterviewerCore {
           this.awaitingToolContinuation = true;
         }
 
-        return {
-          id: call.id,
-          name: call.name,
-          response: { output },
-        };
+        const response = new FunctionResponse();
+        response.id = call.id;
+        response.name = call.name;
+        response.response = { output };
+
+        return response;
       });
 
       this.safeGeminiSend(this.gemini, "tool_response", (session) => {
-        session.sendToolResponse({ functionResponses: responses });
+        const params = new LiveSendToolResponseParameters();
+        params.functionResponses = responses;
+        session.sendToolResponse(params);
       });
 
       return;
