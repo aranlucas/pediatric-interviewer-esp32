@@ -35,20 +35,17 @@ jobs:
           require-lockfile: true
 
       - name: Lint shared interview contract
-        run: pnpm exec oxlint shared
+        run: make ci-lint-shared
 
       - parallel:
           - name: Formatting
-            run: pnpm format:check
+            run: make ci-format
 
           - name: Worker test, check, and deploy dry run
-            run: cd worker && pnpm test && pnpm check && pnpm exec cf deploy --dry-run
+            run: make ci-worker
 
           - name: Web test, check, build, and deploy dry run
-            env:
-              WEB_TOKEN_SECRET: ci-only-not-a-production-secret-000000
-            run: cd web && pnpm test && pnpm check && pnpm build:worker && pnpm exec cf
-              deploy --prebuilt --dry-run
+            run: make ci-web
     if: ${{ github.event.pull_request.draft != true }}
 
   audio-regression-proof:
@@ -62,6 +59,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: false # The ci job saves the shared workspace store.
           require-lockfile: true
       - name: Fixed source passes race regressions
         run: pnpm --dir web exec vitest run test/browser-audio.test.ts -t 'replacement startup'
@@ -90,10 +88,8 @@ jobs:
           path: audio-before.json
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      NEXT_PUBLIC_AGENT_HOST: 127.0.0.1:8787
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,13 +97,16 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: false
           require-lockfile: true
-      - name: Build real web app with loopback agent host
-        run: pnpm --dir web build
-      - name: Install engine browser
-        run: pnpm exec e2e-web install chromium --with-deps
+      - parallel:
+          - name: Build real web app with loopback agent host
+            run: make ci-e2e-build
+
+          - name: Install engine browser
+            run: make ci-e2e-install
       - name: Run deterministic browser journeys
-        run: pnpm test:e2e
+        run: make ci-e2e-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
