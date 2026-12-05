@@ -27,5 +27,13 @@
     "**/.roo/**",
     "**/.windsurf/**"
   ],
-  "extends": ["../.oxlintrc.json", "../node_modules/@aranlucas/oxforge/configs/vitest.json"]
+  "extends": ["../.oxlintrc.json", "../node_modules/@aranlucas/oxforge/configs/vitest.json"],
+  "overrides": [
+    {
+      "files": ["src/interviewer-core.ts"],
+      "rules": {
+        "eslint/no-unused-expressions": ["error", { "allowTaggedTemplates": true }]
+      }
+    }
+  ]
 }

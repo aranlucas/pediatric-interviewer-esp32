@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as SessionTokenModule from "@/lib/session-token";
 
 import { AngryCatApp } from "@/components/angry-cat-app";
-import { BrowserInterviewAudio } from "@/lib/browser-audio";
 import { requestBrowserSessionToken } from "@/lib/session-token";
 
 vi.mock("agents/react", () => ({ useAgent: vi.fn() }));
@@ -16,9 +15,8 @@ vi.mock("@/lib/session-token", async (importOriginal) => ({
   requestBrowserSessionToken: vi.fn(),
 }));
 
-vi.mock("@/lib/browser-audio", () => ({
-  DEFAULT_OUTPUT_VOLUME: 0.8,
-  BrowserInterviewAudio: vi.fn(
+const { mockAudio } = vi.hoisted(() => ({
+  mockAudio: vi.fn(
     class {
       start = vi.fn().mockResolvedValue(true);
       stop = vi.fn();
@@ -29,6 +27,11 @@ vi.mock("@/lib/browser-audio", () => ({
       playPcm16 = vi.fn().mockResolvedValue(undefined);
     },
   ),
+}));
+
+vi.mock("@/lib/browser-audio", () => ({
+  DEFAULT_OUTPUT_VOLUME: 0.8,
+  BrowserInterviewAudio: mockAudio,
 }));
 
 const socket = {
@@ -50,14 +53,13 @@ function agentOptions() {
 }
 
 function activeAudio() {
-  const audio: unknown = vi.mocked(BrowserInterviewAudio).mock.results.at(-1)?.value;
+  const audio = mockAudio.mock.instances.at(-1);
 
   if (!audio) {
     throw new Error("The audio lifecycle has not started");
   }
 
-  // SAFETY: This is the result of the locally mocked BrowserInterviewAudio constructor.
-  return vi.mocked(audio as BrowserInterviewAudio);
+  return audio;
 }
 
 async function renderConnectedApp() {
@@ -115,10 +117,7 @@ describe("interview experience lifecycle", () => {
   it("replaces Strict Mode audio instances and stops the active one on unmount", async () => {
     const { unmount } = await renderConnectedApp();
 
-    // SAFETY: Each result comes from the locally mocked BrowserInterviewAudio constructor.
-    const instances = vi
-      .mocked(BrowserInterviewAudio)
-      .mock.results.map(({ value }) => vi.mocked(value as BrowserInterviewAudio));
+    const instances = mockAudio.mock.instances;
 
     expect(instances).toHaveLength(2);
     expect(vi.spyOn(instances[0], "stop")).toHaveBeenCalledOnce();
