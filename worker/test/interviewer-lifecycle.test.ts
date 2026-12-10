@@ -25,7 +25,11 @@ function connection(id: string, sent: string[]): InterviewConnection {
   return {
     id,
     send: (payload) =>
-      sent.push(payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) ? "binary" : payload),
+      sent.push(
+        payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) || payload instanceof Blob
+          ? "binary"
+          : payload,
+      ),
   };
 }
 

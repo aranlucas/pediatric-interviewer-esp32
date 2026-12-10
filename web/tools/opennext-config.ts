@@ -7,18 +7,15 @@ import { assetsDirectory } from "../wrangler.config.ts";
 // OpenNext still requires legacy config for its build and Next.js dev proxy.
 // Generate it from the cf config so bindings have a single source of truth.
 export async function prepareOpenNextConfig(mode?: string): Promise<string> {
-  const { result } = await loadAndParseConfig(resolve("cloudflare.config.ts"), {
+  // Throws ConfigValidationError when the config is invalid.
+  const { config: parsed } = await loadAndParseConfig(resolve("cloudflare.config.ts"), {
     mode,
     isPreview: false,
   });
 
-  if (!result.success) {
-    throw result.error;
-  }
-
   const config = z
     .looseObject({ assets: z.looseObject({}).optional() })
-    .parse(convertToWranglerConfig(result.data));
+    .parse(convertToWranglerConfig(parsed));
 
   config.assets = { ...config.assets, directory: assetsDirectory };
   // Keep the file beside .dev.vars so OpenNext's dev proxy loads local secrets.
