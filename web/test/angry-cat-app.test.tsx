@@ -114,6 +114,22 @@ describe("interview experience lifecycle", () => {
     );
   });
 
+  it("interrupts a response on disconnect even before the first state snapshot", async () => {
+    await renderConnectedApp();
+    const audio = activeAudio();
+    const first = new Blob([new ArrayBuffer(4)]);
+    const next = new ArrayBuffer(8);
+
+    act(() => agentOptions().onMessage?.(new MessageEvent("message", { data: first })));
+    expect(audio.playPcm16).toHaveBeenCalledWith(first);
+    act(() => agentOptions().onClose?.(new CloseEvent("close")));
+    expect(audio.interruptPlayback).toHaveBeenCalledOnce();
+
+    act(() => agentOptions().onOpen?.(new Event("open")));
+    act(() => agentOptions().onMessage?.(new MessageEvent("message", { data: next })));
+    expect(audio.playPcm16).toHaveBeenLastCalledWith(next);
+  });
+
   it("replaces Strict Mode audio instances and stops the active one on unmount", async () => {
     const { unmount } = await renderConnectedApp();
 

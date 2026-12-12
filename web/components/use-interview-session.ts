@@ -196,38 +196,17 @@ export function useInterviewSession({
     setCaption({ role, text: clean });
   }, []);
 
-  const handleAudioFrame = useCallback(async (data: ArrayBuffer) => {
-    try {
-      await audioRef.current?.playPcm16(data);
-    } catch {
-      setAudioAvailable(false);
-      setError(
-        "Examiner audio was interrupted. Continue with typed answers or retry the interview.",
-      );
-    }
-  }, []);
-
   const handleMessage = useCallback(
     (event: MessageEvent<string | ArrayBuffer | Blob>) => {
       const data = event.data;
 
-      if (data instanceof ArrayBuffer) {
-        void handleAudioFrame(data).catch(() => {
+      if (data instanceof ArrayBuffer || data instanceof Blob) {
+        audioRef.current?.playPcm16(data).catch(() => {
           setAudioAvailable(false);
-          setError("Examiner audio could not be decoded. Continue with typed answers.");
+          setError(
+            "Examiner audio was interrupted. Continue with typed answers or retry the interview.",
+          );
         });
-
-        return;
-      }
-
-      if (data instanceof Blob) {
-        void data
-          .arrayBuffer()
-          .then((buffer) => handleAudioFrame(buffer))
-          .catch(() => {
-            setAudioAvailable(false);
-            setError("Examiner audio could not be decoded. Continue with typed answers.");
-          });
 
         return;
       }
@@ -284,7 +263,7 @@ export function useInterviewSession({
         // The Agents SDK also sends its own protocol messages through this socket.
       }
     },
-    [updateCaption, handleAudioFrame, updateStatus, updateTextComposerOpen],
+    [updateCaption, updateStatus, updateTextComposerOpen],
   );
 
   const agentQuery = useMemo(() => ({ token: sessionToken }), [sessionToken]);
@@ -330,14 +309,14 @@ export function useInterviewSession({
       }
     },
     onClose: () => {
+      audioRef.current?.setListening(false);
+      audioRef.current?.interruptPlayback();
       setConnected(false);
       setConnectionState(hadConnectionRef.current ? "reconnecting" : "connecting");
 
       if (pendingEndRef.current) {
         setError("Reconnecting to finish ending your interview…");
       } else if (stateRef.current.phase !== "idle" && stateRef.current.phase !== "complete") {
-        audioRef.current?.interruptPlayback();
-        audioRef.current?.setListening(false);
         setError("Connection interrupted. Reconnecting; your saved answers are being preserved…");
       } else {
         setError(
