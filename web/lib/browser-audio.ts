@@ -283,7 +283,25 @@ export class BrowserInterviewAudio {
     this.callbacks.onCaptureUnavailable?.();
   };
 
-  async playPcm16(data: ArrayBuffer, sampleRate = INPUT_SAMPLE_RATE): Promise<void> {
+  async playPcm16(frame: ArrayBuffer | Blob, sampleRate = INPUT_SAMPLE_RATE): Promise<void> {
+    // A socket close or turn interruption can happen while the Blob is being read.
+    const generation = this.playbackGeneration;
+    let data: ArrayBuffer;
+
+    try {
+      data = frame instanceof Blob ? await frame.arrayBuffer() : frame;
+    } catch (error) {
+      if (generation === this.playbackGeneration) {
+        throw error;
+      }
+
+      return;
+    }
+
+    if (generation !== this.playbackGeneration) {
+      return;
+    }
+
     if (data.byteLength < 2) {
       return;
     }

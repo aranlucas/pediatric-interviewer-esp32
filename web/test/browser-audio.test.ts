@@ -190,6 +190,32 @@ describe("BrowserInterviewAudio microphone gating", () => {
     expect(secondStart - firstStart).toBeCloseTo(1);
   });
 
+  it("drops a Blob that finishes decoding after the next response starts", async () => {
+    const { audio, source } = await startedAudio();
+    const pending = Promise.withResolvers<ArrayBuffer>();
+    const frame = new Blob([new ArrayBuffer(48_000)]);
+    vi.spyOn(frame, "arrayBuffer").mockReturnValueOnce(pending.promise);
+    const oldFrame = audio.playPcm16(frame);
+    audio.interruptPlayback();
+    await audio.playPcm16(new ArrayBuffer(24_000));
+
+    pending.resolve(new ArrayBuffer(48_000));
+    await oldFrame;
+    expect(source.start).toHaveBeenCalledOnce();
+    expect(source.buffer?.duration).toBe(0.5);
+  });
+
+  it("ignores a failed Blob read only after its response was interrupted", async () => {
+    const { audio } = await startedAudio();
+    const frame = new Blob();
+    vi.spyOn(frame, "arrayBuffer").mockRejectedValue(new Error("Read failed"));
+    const oldFrame = audio.playPcm16(frame);
+    audio.interruptPlayback();
+
+    await expect(oldFrame).resolves.toBeUndefined();
+    await expect(audio.playPcm16(frame)).rejects.toThrow("Read failed");
+  });
+
   it("discards interrupted audio without clearing frames from the next turn", async () => {
     const { audio, source, context } = await startedAudio();
     const interrupted = Promise.withResolvers<void>();
