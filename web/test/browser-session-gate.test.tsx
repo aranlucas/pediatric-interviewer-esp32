@@ -121,3 +121,10 @@ describe("browser session setup lifecycle", () => {
     ]);
   });
 });
+
+it("offers sign-in without mounting the interview for anonymous browsers", async () => {
+  requestSession.mockRejectedValueOnce(new SessionSetupError("Sign in", 401));
+  renderGate();
+  expect(await screen.findByRole("button", { name: "Sign in with Sidequest" })).toBeTruthy();
+  expect(screen.queryByLabelText("Session room")).toBeNull();
+});

@@ -10,7 +10,7 @@ const MAX_TOKEN_LENGTH = 4_096;
 
 const MAX_SUBJECT_LENGTH = 256;
 
-export type WebTokenScope = "connect" | "report";
+export type WebTokenScope = "connect" | "proxy" | "operator" | "recover";
 
 export type WebTokenPayload = {
   v: 1;
@@ -51,7 +51,7 @@ const webTokenClaimsSchema = z.object({
     .number()
     .refine(Number.isSafeInteger)
     .refine((value) => value > 0),
-  scope: z.enum(["connect", "report"]),
+  scope: z.enum(["connect", "proxy", "operator", "recover"]),
 });
 
 /**

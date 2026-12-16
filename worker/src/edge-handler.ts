@@ -154,13 +154,18 @@ async function authorizedReport(
   request: Request,
   env: WorkerEnv,
   key: string,
+  artifact: string,
 ): Promise<AuthorizedReport | null> {
   const bearer = requestBearerToken(request);
 
   if (bearer) {
-    const claims = await verifyWebToken(bearer, env.WEB_TOKEN_SECRET, { scope: "report" });
+    const claims = await verifyWebToken(bearer, env.WEB_TOKEN_SECRET);
 
-    if (!claims) {
+    if (claims?.scope === "operator" && claims.sub === artifact) {
+      return { object: await env.INTERVIEW_REPORTS.get(key) };
+    }
+
+    if (claims?.scope !== "proxy") {
       return null;
     }
 
@@ -182,7 +187,11 @@ async function authorizedReport(
     return null;
   }
 
-  return { object: await env.INTERVIEW_REPORTS.get(key) };
+  const object = await env.INTERVIEW_REPORTS.get(key);
+
+  return interviewerLobbyKind(object?.customMetadata?.sessionId ?? "") === "device"
+    ? { object }
+    : null;
 }
 
 function healthResponse(): Response {
@@ -224,7 +233,7 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
     const suffix = cheatsheetSuffix ? "-cheatsheet" : "";
     const keys = reportObjectKeys(reportId);
     const key = cheatsheetSuffix ? keys.cheatsheet : format === "json" ? keys.json : keys.markdown;
-    const access = await authorizedReport(context.req.raw, context.env, key);
+    const access = await authorizedReport(context.req.raw, context.env, key, reportMatch[0]);
 
     if (!access) {
       return unauthorizedResponse();
@@ -250,7 +259,12 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
     const request = context.req.raw;
     const env = context.env;
 
-    if (!(await verifyDeviceToken(requestDeviceHeaderToken(request), env.DEVICE_TOKEN))) {
+    if (
+      !(await verifyWebToken(requestBearerToken(request), env.WEB_TOKEN_SECRET, {
+        scope: "recover",
+        subject: request.headers.get("X-Durable-Object-Id") ?? "",
+      }))
+    ) {
       return unauthorizedResponse();
     }
 

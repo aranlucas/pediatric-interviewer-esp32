@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-export type AccessTokenScope = "connect" | "owner" | "report";
+export type AccessTokenScope = "connect" | "download" | "recover" | "operator" | "owner" | "proxy";
 
 export type AccessTokenPayload = {
+  owner?: string;
   v: 1;
   sub: string;
   exp: number;
@@ -14,10 +15,11 @@ export const REPORT_TOKEN_COOKIE = "__Host-angry-cat-report";
 export const SESSION_OWNER_COOKIE_PREFIX = "__Host-angry-cat-owner-";
 
 const accessTokenSchema = z.looseObject({
+  owner: z.string().optional(),
   v: z.literal(1),
   sub: z.string().min(1),
   exp: z.number().refine(Number.isSafeInteger),
-  scope: z.enum(["connect", "owner", "report"]),
+  scope: z.enum(["connect", "download", "recover", "operator", "owner", "proxy"]),
 });
 
 const encoder = new TextEncoder();

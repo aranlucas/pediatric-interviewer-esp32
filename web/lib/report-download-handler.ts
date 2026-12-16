@@ -1,5 +1,6 @@
+import { isDenied, principal, denied } from "./access";
 import { getPublicReportJson, publicReportObjectKey } from "@/lib/reports";
-import { publicReportsEnabled } from "@/lib/reports-environment";
+import { reportLibraryEnabled } from "@/lib/reports-environment";
 
 import type { ErrorResponse, ReportRouteContext } from "@/lib/route-types";
 
@@ -7,7 +8,7 @@ export type ReportDownloadEnv = {
   INTERVIEW_REPORTS?: {
     get(key: string): Promise<Pick<R2ObjectBody, "body" | "size" | "text"> | null>;
   };
-  PUBLIC_REPORTS_ENABLED?: string;
+  REPORT_LIBRARY_ENABLED?: string;
 };
 
 function json(data: ErrorResponse, status: number): Response {
@@ -32,18 +33,24 @@ export function createReportDownloadHandler(environment: () => Promise<ReportDow
       return json({ error: "invalid_report" }, 400);
     }
 
+    const user = await principal(request.headers);
+
+    if (isDenied(user)) {
+      return denied(user);
+    }
+
     const env = await environment();
 
     if (!env?.INTERVIEW_REPORTS) {
       return json({ error: "report_service_not_configured" }, 503);
     }
 
-    if (!publicReportsEnabled(env)) {
+    if (!reportLibraryEnabled(env)) {
       return json({ error: "report_not_found" }, 404);
     }
 
     const headers = new Headers({
-      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "Cache-Control": "private, no-store",
       "Content-Disposition": `attachment; filename="angry-cat-${reportId.toLowerCase()}${kind === "cheatsheet" ? "-cheatsheet" : ""}.${kind === "json" ? "json" : "md"}"`,
       "Content-Type":
         kind === "json" ? "application/json; charset=utf-8" : "text/markdown; charset=utf-8",

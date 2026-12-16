@@ -1,3 +1,4 @@
+import { AccountButton } from "./account-button";
 import Link from "next/link";
 import {
   Activity,
@@ -223,6 +224,7 @@ export function InterviewSetup({ session }: InterviewSessionProps) {
           <Link href="/privacy">Privacy and data use</Link>
         </span>
       </div>
+      <AccountButton />
       <Link
         className="reports-hub-link"
         href="/reports"
@@ -235,7 +237,7 @@ export function InterviewSetup({ session }: InterviewSessionProps) {
         }}
       >
         <ClipboardCheck size={18} aria-hidden="true" />
-        Open public reports
+        Open report library
       </Link>
     </aside>
   );

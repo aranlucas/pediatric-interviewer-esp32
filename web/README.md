@@ -28,18 +28,53 @@ The build helper uses OpenNext plus Wrangler's bundler delegate to produce
 `.cloudflare/output/v1/` for `cf deploy --prebuilt`. The delegate requires
 Wrangler 4.163.0 or newer to write v1 output.
 
-The `INTERVIEW_REPORTS` binding has `dev: { remote: true }`: local report-library
-routes can read the real R2 bucket. `PUBLIC_REPORTS_ENABLED=false` keeps the
-library disabled by default. Local application execution alone is not proof
-that every binding is local.
+## Shared sign-in
+
+Browser practice is for a signed-in trainee or clinician. There is no family
+intake or public signup. The privacy page remains public. Each account needs
+its shared Auth user ID (OIDC `sub`) in `INTERVIEWER_SUBS`. For new people,
+an Auth operator runs `pnpm run create-user email@example.test "Display Name"`
+in sidequest-labs/auth with its remote D1 provisioning credentials, saves and
+delivers the generated password securely and obtains the user ID from Auth.
+No Auth admin role is needed.
+
+On [the operator page](https://auth.aranlucas.workers.dev/account/operator)
+use **Create client** for a confidential web client per environment, authorization
+code with PKCE, client_secret_post and scopes `openid profile email`.
+
+| Environment    | Callback                                                                        |
+| -------------- | ------------------------------------------------------------------------------- |
+| Production     | https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest |
+| Local Portless | https://pediatric-interviewer-esp32.localhost/api/auth/callback/sidequest       |
+
+Sign-out clears the local session and returns to the app root. Register no
+post-logout URI. Shared Auth retains its own session.
+
+- Provision a dedicated D1 database named `angry-cat-auth` for `AUTH_DB` and
+  apply [0001_auth.sql](migrations/0001_auth.sql) once to the empty database.
+  Existing R2 artifacts and room IDs require no migration. Local development
+  uses emulated D1 and R2. After generating the OpenNext config, initialize
+  local D1 with `pnpm exec wrangler d1 execute AUTH_DB --local --config .opennext-wrangler.json --file migrations/0001_auth.sql`.
+- Set `AUTH_DATABASE_ID` for production builds and `BETTER_AUTH_URL` to the
+  callback origin (production default, export https://pediatric-interviewer-esp32.localhost
+  for local development). Optionally export comma-separated `OPERATOR_SUBS`
+  at build time for trusted operators who may recover interviews and read
+  any private report by ID. These IDs must also appear in `INTERVIEWER_SUBS`.
+  Empty disables operator access.
+- Set web Worker secrets `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET`,
+  `BETTER_AUTH_SECRET` (independent random 32+ bytes), `INTERVIEWER_SUBS`
+  (comma-separated) and `WEB_TOKEN_SECRET` in the ignored secrets files
+  for each environment. Rotate the latter together on both Workers during
+  rollout to invalidate old anonymous transport tokens. Start fresh rooms.
+  Never reuse production secrets locally.
 
 ## Session and privacy boundary
 
-`POST /api/session` requires the same origin and creates a random
+`POST /api/session` requires a currently allowlisted Better Auth session and the same origin and creates a random
 `web-<32 lowercase hex>` room. It returns a two-hour room-scoped connection
 token and sets separate signed owner/report capabilities in Secure, HttpOnly,
-SameSite cookies. Refreshing with `?room=...` requires that room's owner cookie;
-knowing a room name does not confer ownership. The rate limiter allows 12
+SameSite cookies. Refreshing with `?room=...` requires that room's owner cookie and the original account.
+Knowing a room name does not confer ownership. The rate limiter allows 12
 session requests per client IP per minute.
 
 The browser reuses its connection token across transient SDK reconnects;
@@ -47,7 +82,7 @@ a terminal failure exposes an explicit token-refresh action. Microphone failure
 leaves playback, captions and typed answers available.
 
 `/api/reports/<report-id>?kind=report|cheatsheet` proxies private downloads
-through `INTERVIEWER_SERVICE` with the signed report token. The interviewer
+only for the signed-in owner with a matching download cookie. The server issues a 30-second report token only to `INTERVIEWER_SERVICE`. The interviewer
 checks the report's persisted session identity. Keep `WEB_TOKEN_SECRET`
 server-side; it must never be a `NEXT_PUBLIC_*` variable. See the
 [Worker contract](../worker/README.md#client-and-report-contracts) for token
@@ -55,16 +90,16 @@ format and device/operator access.
 
 ## Publishing a reviewed report collection
 
-`/reports` and `/api/report-library/<report-id>` are a public, read-only library
-only when `PUBLIC_REPORTS_ENABLED=true`. They read
+`/reports` and `/api/report-library/<report-id>` form a read-only library for signed-in, allowlisted users
+only when `REPORT_LIBRARY_ENABLED=true`. They read
 `pediatric-oral-boards/public-reports/`, never the private
 `pediatric-oral-boards/reports/` prefix.
 
 To publish deliberately, create redacted JSON and Markdown copies under the
 public prefix, review all artifacts for patient, guardian and other identifying
-information, then enable the flag. Public JSON downloads additionally strip
+information, then enable the flag. Curated JSON downloads additionally strip
 `sessionId`; that is not a substitute for reviewing the full content. Keep the
-public route separate from the private prefix.
+library route separate from the private prefix.
 
 ## Rollout
 
@@ -82,11 +117,11 @@ pnpm exec cf deploy --prebuilt --secrets-file .dev.vars.production
 
 Before treating rollout as complete, verify:
 
-1. Same-origin `POST /api/session` creates a room and owner/report cookies;
+1. Authenticated same-origin `POST /api/session` creates a room and owner/report cookies;
    refreshing that room without its owner cookie returns `401`.
 2. The browser connects without exposing `DEVICE_TOKEN`; a forced reconnect
    preserves saved answers.
 3. Completed report/cheatsheet downloads work through `/api/reports`, while
    missing, expired and wrong-session credentials remain unauthorized.
 4. The disabled library exposes no R2 content. An intentionally enabled library
-   lists only reviewed public copies, and public JSON contains no room identifier.
+   lists only reviewed copies, and curated JSON contains no room identifier.

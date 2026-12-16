@@ -6,7 +6,7 @@ export const DEFAULT_REPORTS_TIMEZONE = "America/Los_Angeles";
 
 export type ReportsEnv = CloudflareEnv & {
   INTERVIEW_REPORTS?: R2Bucket;
-  PUBLIC_REPORTS_ENABLED?: string;
+  REPORT_LIBRARY_ENABLED?: string;
   REPORTS_TIMEZONE?: string;
 };
 
@@ -33,8 +33,8 @@ export function reportsTimezone(env: ReportsEnv): string {
   }
 }
 
-type PublicReportsOptions = { PUBLIC_REPORTS_ENABLED?: string };
+type LibraryOptions = { REPORT_LIBRARY_ENABLED?: string };
 
-export function publicReportsEnabled(env: PublicReportsOptions): boolean {
-  return env.PUBLIC_REPORTS_ENABLED?.trim().toLowerCase() === "true";
+export function reportLibraryEnabled(env: LibraryOptions): boolean {
+  return env.REPORT_LIBRARY_ENABLED?.trim().toLowerCase() === "true";
 }

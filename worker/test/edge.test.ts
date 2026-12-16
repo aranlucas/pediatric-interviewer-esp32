@@ -89,7 +89,14 @@ describe("Worker edge contract", () => {
       new Request("https://worker.example/interviewer/recover-report", {
         method: "POST",
         headers: {
-          "X-Device-Token": DEVICE_TOKEN,
+          Authorization:
+            "Bearer " +
+            (await createAccessToken(WEB_TOKEN_SECRET, {
+              scope: "recover",
+              sub: durableObjectId,
+              v: 1,
+              exp: Math.floor(Date.now() / 1000) + 30,
+            })),
           "X-Durable-Object-Id": durableObjectId,
         },
       }),
@@ -123,7 +130,7 @@ describe("Worker edge contract", () => {
       v: 1,
       sub: WEB_ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "proxy",
     });
 
     const authorized = await worker.fetch(
@@ -198,4 +205,64 @@ describe("Worker edge contract", () => {
     expect(allowed.status).toBe(204);
     expect(denied.status).toBe(403);
   });
+});
+
+it("limits device credentials to hardware reports and rejects HTTP recovery", async () => {
+  const headers = { "X-Device-Token": DEVICE_TOKEN, "X-Durable-Object-Id": "a".repeat(64) };
+
+  const request = new Request(`https://worker.example/interviewer/reports/${REPORT_ID}.md`, {
+    headers,
+  });
+
+  expect((await worker.fetch(request, testEnv(r2Object()))).status).toBe(401);
+  expect((await worker.fetch(request, testEnv(r2Object("esp32")))).status).toBe(200);
+  expect(
+    (
+      await worker.fetch(
+        new Request("https://worker.example/interviewer/recover-report", {
+          method: "POST",
+          headers,
+        }),
+        testEnv(),
+      )
+    ).status,
+  ).toBe(401);
+});
+
+it.each([
+  ["md", 200],
+  ["json", 401],
+] as const)("requires the exact operator artifact (%s)", async (ext, status) => {
+  const token = await createAccessToken(WEB_TOKEN_SECRET, {
+    scope: "operator",
+    v: 1,
+    sub: REPORT_ID + ".md",
+    exp: Math.floor(Date.now() / 1000) + 30,
+  });
+
+  const request = new Request(`https://worker.example/interviewer/reports/${REPORT_ID}.${ext}`, {
+    headers: { Authorization: "Bearer " + token },
+  });
+
+  expect((await worker.fetch(request, testEnv(r2Object()))).status).toBe(status);
+});
+
+it("does not accept a signed browser download cookie at the Worker", async () => {
+  const token = await createAccessToken(WEB_TOKEN_SECRET, {
+    v: 1,
+    scope: "download",
+    sub: WEB_ROOM,
+    owner: "operator",
+    exp: Math.floor(Date.now() / 1000) + 300,
+  });
+
+  const get = vi.fn().mockResolvedValue(r2Object());
+  const env = { ...testEnv(), INTERVIEW_REPORTS: { get } };
+
+  const request = new Request(`https://worker.example/interviewer/reports/${REPORT_ID}.md`, {
+    headers: { Authorization: "Bearer " + token },
+  });
+
+  expect((await worker.fetch(request, env)).status).toBe(401);
+  expect(get).not.toHaveBeenCalled();
 });

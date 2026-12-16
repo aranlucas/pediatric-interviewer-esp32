@@ -24,7 +24,7 @@ describe("web HMAC session tokens", () => {
       v: 1,
       scope: "connect",
     });
-    await expect(verifyAccessToken(token, SECRET, "report", NOW)).resolves.toBeNull();
+    await expect(verifyAccessToken(token, SECRET, "proxy", NOW)).resolves.toBeNull();
     await expect(verifyAccessToken(token, SECRET, "owner", NOW)).resolves.toBeNull();
     await expect(verifyAccessToken(`${token}x`, SECRET, "connect", NOW)).resolves.toBeNull();
     await expect(verifyAccessToken(token, "wrong-secret", "connect", NOW)).resolves.toBeNull();
@@ -35,10 +35,10 @@ describe("web HMAC session tokens", () => {
       v: 1,
       sub: "web-0123456789abcdef0123456789abcdef",
       exp: NOW,
-      scope: "report",
+      scope: "proxy",
     });
 
-    await expect(verifyAccessToken(token, SECRET, "report", NOW)).resolves.toBeNull();
+    await expect(verifyAccessToken(token, SECRET, "proxy", NOW)).resolves.toBeNull();
   });
 
   it("matches the Worker verifier's deterministic compatibility fixture", async () => {

@@ -47,12 +47,14 @@ WebSocket routes are `/agents/pediatric-interviewer/<room>`:
 Web tokens use HMAC-SHA256 over the base64url JSON payload:
 
 ```text
-{ "v": 1, "sub": "web-<32 hex>", "exp": <unix seconds>, "scope": "connect" | "report" }
+{ "v": 1, "sub": "web-<32 hex>", "exp": <unix seconds>, "scope": "connect" | "proxy" }
 <base64url-json>.<base64url-signature>
 ```
 
-The web service issues two-hour connection/report credentials and keeps the
-report capability in a Secure, HttpOnly cookie. See the
+The web service issues two-hour connection tokens. A separate Secure, HttpOnly
+download cookie binds the room to the signed-in subject. Only after checking
+both does the web service sign a 30-second proxy credential. The interviewer
+rejects browser download cookies and legacy report tokens. See the
 [web session boundary](../web/README.md#session-and-privacy-boundary) for owner
 capabilities and token refresh. Browsers never receive the shared device secret.
 
@@ -71,36 +73,35 @@ cheatsheet failure does not discard the main review.
 
 `GET /health` and `/interviewer/health` are public capability checks. Private
 artifacts are served from `/interviewer/reports/<report-id>.json`, `.md`, or
-`<report-id>-cheatsheet.md`. Device/operator HTTP access requires
+`<report-id>-cheatsheet.md`. Firmware HTTP access is limited to artifacts with device room metadata and requires
 `X-Device-Token`; query-string device tokens work only for WebSocket upgrades.
 Signed `Authorization: Bearer <report-token>` access requires the R2 object's
 `sessionId` metadata to match the token subject. Invalid, expired, missing and
 wrong-session signed credentials return the same unauthorized result.
 
-For an authorized operator, download Markdown with:
-
-```sh
-curl \
-  --header "X-Device-Token: $DEVICE_TOKEN" \
-  --output review.md \
-  "https://esp32-angry-cat.<account>.workers.dev/interviewer/reports/$REPORT_ID.md"
-```
+Operators sign in to the [web app](../web/README.md#shared-sign-in) and
+open `/api/operator?artifact=<report-id>.md` (also `.json` or
+`-cheatsheet.md`). Both subject lists must permit the account. The web
+Worker signs a 30-second service request for that exact artifact. Never give
+operators the device credential.
 
 The bucket's `pediatric-oral-boards/reports/` prefix remains private. Reports
 are not published automatically; the web service has a separate, disabled-by-default
-[public collection](../web/README.md#publishing-a-reviewed-report-collection).
+[curated collection](../web/README.md#publishing-a-reviewed-report-collection).
 
 ## Recover an interrupted report
 
 Recovery evaluates already-saved answers without starting a new interview.
 Stop an active interview first. A connected device can send `recover_report`;
-an operator can use the HTTP route after the client and provider disconnect:
+an allowlisted operator can request recovery after disconnect from the
+signed-in web origin with the following browser request. The Worker accepts
+only a short-lived service token scoped to that object for HTTP recovery.
 
-```sh
-curl -X POST \
-  --header "X-Device-Token: $DEVICE_TOKEN" \
-  --header "X-Durable-Object-Id: $DURABLE_OBJECT_ID" \
-  "https://esp32-angry-cat.<account>.workers.dev/interviewer/recover-report"
+```js
+await fetch("/api/operator", {
+  method: "POST",
+  headers: { "X-Durable-Object-Id": DURABLE_OBJECT_ID },
+});
 ```
 
 `DURABLE_OBJECT_ID` is the interview object's 64-hex ID. The HTTP route returns
@@ -156,4 +157,4 @@ Worker/connection namespaces in their configs.
    `WEB_ORIGINS`, and its `INTERVIEWER_SERVICE` binding to this Worker.
 3. Follow the [web rollout procedure](../web/README.md#rollout) only after the
    interviewer Worker exists. Verify the session ownership, reconnect and
-   private/public report boundaries there.
+   private and curated report boundaries there.
