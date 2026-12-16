@@ -114,3 +114,21 @@ jobs:
           include-hidden-files: true
           path: .e2e/
           retention-days: 7
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v5
+        with:
+          path: ~/.arduino15
+          key: arduino-${{ runner.os }}-${{ hashFiles('firmware/*/sketch.yaml') }}
+      - run: arduino-cli core update-index
+      - run: make compile PROFILE=waveshare-3.5b
