@@ -6,6 +6,7 @@
 #include <WiFiManager.h>
 #include <Wire.h>
 #include <atomic>
+#include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -1023,18 +1024,37 @@ bool configureWiFi(bool forcePortal = false) {
   connected = WiFi.status() == WL_CONNECTED;
   Serial.printf("SIM_TEST: Wi-Fi %s\n", connected ? "connected" : "failed");
 #else
-  snprintf(currentQuestion, sizeof(currentQuestion),
-           "Join the Pediatric Boards Setup network. Saved Wi-Fi credentials "
-           "are preserved.");
-  setScreenStatus(ScreenStatus::Connecting, "WI-FI SETUP: 192.168.4.1");
-  renderScreen();
+  WiFi.mode(WIFI_STA); // Enable the radio entropy source before esp_random().
+  char password[17];
+  snprintf(password, sizeof(password), "%08lx%08lx",
+           (unsigned long)esp_random(), (unsigned long)esp_random());
   WiFiManager manager;
+  manager.setDebugOutput(false);
+  manager.setAPCallback([&](WiFiManager *) {
+    const auto previousView = appView;
+    appView = AppView::Interview; // The topics view hides currentQuestion.
+    snprintf(currentQuestion, sizeof(currentQuestion),
+             "Join Pediatric Boards Setup. Password: %s", password);
+    setScreenStatus(ScreenStatus::Connecting, "WI-FI SETUP: 192.168.4.1");
+    renderScreen();
+    currentQuestion[0] = '\0';
+    appView = previousView;
+  });
+  const char *menu[] = {"wifi", "exit"};
+  manager.setMenu(menu, 2);
+  manager.setWebServerCallback([&manager]() {
+    // WiFiManager registers its firmware upload handlers after this callback.
+    auto reject = [&manager]() { manager.server->send(404); };
+    manager.server->on("/update", HTTP_ANY, reject);
+    manager.server->on("/u", HTTP_ANY, reject);
+  });
   manager.setTitle("Pediatric Boards Setup");
   manager.setConnectTimeout(20);
   manager.setConfigPortalTimeout(180);
   manager.setBreakAfterConfig(true);
-  connected = forcePortal ? manager.startConfigPortal("Pediatric Boards Setup")
-                          : manager.autoConnect("Pediatric Boards Setup");
+  connected = forcePortal
+                  ? manager.startConfigPortal("Pediatric Boards Setup", password)
+                  : manager.autoConnect("Pediatric Boards Setup", password);
   Serial.printf("Wi-Fi setup: %s\n", connected ? "connected" : "timed out");
   connected = connected && WiFi.status() == WL_CONNECTED;
 #endif
