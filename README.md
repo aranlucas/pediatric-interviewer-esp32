@@ -73,9 +73,4 @@ Run the browser job with `CI=1 make ci-e2e`. It builds the production web app
 for the loopback fixture and installs the engine's pinned headless Chromium.
 On Linux the install also provisions system libraries and may require `sudo`.
 
-The audio regression proof replaces a source file with its historical version
-after testing the current version. Run the two shell steps from the
-[`audio-regression-proof` job](.github/workflows/ci.yml) in a disposable checkout
-with full Git history, the pinned toolchain, and a frozen install. The job
-writes its expected baseline failures to `audio-before.json`. The browser
-journey writes its local evidence to `.e2e/`.
+The browser journey writes its local evidence to `.e2e/`.
