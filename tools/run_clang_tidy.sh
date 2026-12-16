@@ -9,7 +9,7 @@ profile=${PROFILE:-waveshare-3.5b}
 arduino_cli=${ARDUINO_CLI:-arduino-cli}
 audio_driver_include=${AUDIO_DRIVER_INCLUDE:-$sketch_dir/third_party/arduino-audio-driver/src}
 audio_tools_include=${AUDIO_TOOLS_INCLUDE:-$sketch_dir/third_party/arduino-audio-tools/src}
-waveshare_touch_include=${WAVESHARE_TOUCH_INCLUDE:-$sketch_dir/third_party/waveshare/Arduino/libraries/esp_lcd_touch_axs15231b}
+waveshare_touch_include=${WAVESHARE_TOUCH_INCLUDE:-$sketch_dir/third_party/waveshare/examples/arduino/libraries/esp_lcd_touch_axs15231b}
 
 if [[ -n ${CLANG_TIDY:-} ]]; then
   clang_tidy=$CLANG_TIDY

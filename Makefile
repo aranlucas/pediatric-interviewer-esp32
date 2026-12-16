@@ -13,11 +13,11 @@ AUDIO_TOOLS_DIR := $(SKETCH_DIR)/third_party/arduino-audio-tools
 AUDIO_TOOLS_INCLUDE := $(abspath $(AUDIO_TOOLS_DIR)/src)
 AUDIO_INCLUDE_FLAGS := -I$(AUDIO_DRIVER_INCLUDE) -I$(AUDIO_TOOLS_INCLUDE)
 WAVESHARE_DIR := $(SKETCH_DIR)/third_party/waveshare
-WAVESHARE_TOUCH_DIR := $(WAVESHARE_DIR)/Arduino/libraries/esp_lcd_touch_axs15231b
+WAVESHARE_TOUCH_DIR := $(WAVESHARE_DIR)/examples/arduino/libraries/esp_lcd_touch_axs15231b
 WAVESHARE_TOUCH_INCLUDE := $(abspath $(WAVESHARE_TOUCH_DIR))
 LIBRARY_INCLUDE_FLAGS := $(AUDIO_INCLUDE_FLAGS) -I$(WAVESHARE_TOUCH_INCLUDE)
-SIMULATOR_WAVESHARE_TOUCH_INCLUDE = $(abspath $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/Arduino/libraries/esp_lcd_touch_axs15231b)
-SIMULATOR_INTEGRATION_WAVESHARE_TOUCH_INCLUDE = $(abspath $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/Arduino/libraries/esp_lcd_touch_axs15231b)
+SIMULATOR_WAVESHARE_TOUCH_INCLUDE = $(abspath $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries/esp_lcd_touch_axs15231b)
+SIMULATOR_INTEGRATION_WAVESHARE_TOUCH_INCLUDE = $(abspath $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries/esp_lcd_touch_axs15231b)
 SIMULATOR_LIBRARY_INCLUDE_FLAGS = $(AUDIO_INCLUDE_FLAGS) -I$(SIMULATOR_WAVESHARE_TOUCH_INCLUDE)
 SIMULATOR_INTEGRATION_LIBRARY_INCLUDE_FLAGS = $(AUDIO_INCLUDE_FLAGS) -I$(SIMULATOR_INTEGRATION_WAVESHARE_TOUCH_INCLUDE)
 CLANG_FORMAT ?= $(shell command -v clang-format 2>/dev/null || xcrun --find clang-format 2>/dev/null)
@@ -100,8 +100,8 @@ stage-simulator:
 	mkdir -p $(SIMULATOR_SKETCH_DIR)
 	cp -R $(SKETCH_DIR)/. $(SIMULATOR_SKETCH_DIR)/
 	rm -rf $(SIMULATOR_SKETCH_DIR)/third_party/waveshare
-	mkdir -p $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/Arduino/libraries
-	cp -R $(WAVESHARE_TOUCH_DIR) $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/Arduino/libraries/
+	mkdir -p $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries
+	cp -R $(WAVESHARE_TOUCH_DIR) $(SIMULATOR_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries/
 	cp $(SIMULATOR_FIXTURES)/AngryCatSimulator.h $(SIMULATOR_FIXTURES)/AngryCatSimulator.cpp $(SIMULATOR_SKETCH_DIR)/
 
 compile-simulator: stage-simulator
@@ -115,8 +115,8 @@ stage-simulator-integration:
 	mkdir -p $(SIMULATOR_INTEGRATION_SKETCH_DIR)
 	cp -R $(SKETCH_DIR)/. $(SIMULATOR_INTEGRATION_SKETCH_DIR)/
 	rm -rf $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare
-	mkdir -p $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/Arduino/libraries
-	cp -R $(WAVESHARE_TOUCH_DIR) $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/Arduino/libraries/
+	mkdir -p $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries
+	cp -R $(WAVESHARE_TOUCH_DIR) $(SIMULATOR_INTEGRATION_SKETCH_DIR)/third_party/waveshare/examples/arduino/libraries/
 	cp $(SIMULATOR_FIXTURES)/AngryCatSimulator.h $(SIMULATOR_FIXTURES)/AngryCatSimulator.cpp $(SIMULATOR_INTEGRATION_SKETCH_DIR)/
 
 compile-simulator-integration: stage-simulator-integration
