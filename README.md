@@ -9,7 +9,7 @@
 
 **Pediatric-dentistry oral-boards practice with a grumpy cat.**
 
-Practice in the browser or on a Waveshare ESP32-S3-Touch-LCD-3.5B. Both clients
+[Sign in with Sidequest](web/README.md#shared-sign-in) to practice in the browser or on a Waveshare ESP32-S3-Touch-LCD-3.5B. Both clients
 use the Cloudflare interviewer Worker and receive a review after the interview.
 The device uses six questions; the browser supports 3–10. Web-to-device case
 handoff is a [proposed feature](ROADMAP.md), not an existing workflow.

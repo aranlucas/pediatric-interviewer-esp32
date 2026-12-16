@@ -122,7 +122,14 @@ describe("interview experience lifecycle", () => {
 
     act(() => agentOptions().onMessage?.(new MessageEvent("message", { data: first })));
     expect(audio.playPcm16).toHaveBeenCalledWith(first);
-    act(() => agentOptions().onClose?.(new CloseEvent("close")));
+    await act(async () => {
+      agentOptions().onClose?.(new CloseEvent("close"));
+      await Promise.resolve();
+    });
+    expect(requestBrowserSessionToken).toHaveBeenLastCalledWith(
+      "web-0123456789abcdef0123456789abcdef",
+      1,
+    );
     expect(audio.interruptPlayback).toHaveBeenCalledOnce();
 
     act(() => agentOptions().onOpen?.(new Event("open")));

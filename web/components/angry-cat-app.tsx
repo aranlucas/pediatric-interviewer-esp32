@@ -14,6 +14,7 @@ export function AngryCatApp() {
     <BrowserSessionGate>
       {({ connectionEnabled, room, sessionToken, refreshSession }) => (
         <InterviewExperience
+          key={room}
           connectionEnabled={connectionEnabled}
           room={room}
           sessionToken={sessionToken}

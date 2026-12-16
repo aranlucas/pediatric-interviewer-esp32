@@ -78,10 +78,10 @@ export function ReportsDisabled() {
         <div className="report-access-icon">
           <ShieldCheck aria-hidden="true" />
         </div>
-        <h1>Public report library is disabled</h1>
+        <h1>Report library is disabled</h1>
         <p>
           This deployment keeps completed interview reports private by default. Only a separately
-          curated public archive can be enabled by its operator.
+          operator-only archive can be enabled by its operator.
         </p>
         <div className="report-gate-actions">
           <Link className="report-gate-link" href="/">
@@ -126,7 +126,7 @@ export function ReportLibraryIndex({ reports, timezone }: ReportLibraryIndexProp
         <div className="report-scope-note">
           <Globe2 size={19} aria-hidden="true" />
           <p>
-            This archive contains only reports deliberately copied into the public collection.
+            This archive contains only reports deliberately copied into the curated collection.
             Practice with fictional details; never include patient or identifying information.
             <Link href="/privacy">Read the privacy details.</Link>
           </p>
@@ -218,8 +218,8 @@ export function ReportLibraryDetail({
         <div className="report-scope-note report-detail-scope-note">
           <ShieldCheck size={19} aria-hidden="true" />
           <p>
-            This is a curated public training artifact. Do not use real patient, child, guardian, or
-            other identifying information in practice answers.{" "}
+            This is a curated training artifact. Do not use real patient, child, guardian, or other
+            identifying information in practice answers.{" "}
             <Link href="/privacy">Privacy and data use</Link>
           </p>
         </div>

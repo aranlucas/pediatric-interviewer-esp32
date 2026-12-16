@@ -325,6 +325,7 @@ export class InterviewerCore {
   /** Only the current startup may release its asynchronous setup guard. */
   startupOwner?: object;
   device?: InterviewConnection;
+  private scoreRecipient?: InterviewConnection;
   disconnectedDeviceId?: string;
   clientGraceTimer?: ReturnType<typeof setTimeout>;
   releaseKeepAlive?: () => void;
@@ -724,6 +725,11 @@ export class InterviewerCore {
 
     this.clientGraceTimer = undefined;
     this.disconnectedDeviceId = undefined;
+
+    if (this.scoreRecipient !== connection) {
+      this.scoreRecipient = undefined;
+    }
+
     this.device = connection;
   }
 
@@ -1032,6 +1038,7 @@ export class InterviewerCore {
     }
 
     this.device = undefined;
+    this.scoreRecipient = undefined;
     this.disconnectedDeviceId = connection.id;
 
     if (this.clientGraceTimer) {
@@ -1828,6 +1835,7 @@ export class InterviewerCore {
     }
 
     this.claimConnection(connection);
+    this.scoreRecipient = this.name.startsWith("esp32") ? connection : undefined;
     const interviewGeneration = crypto.randomUUID();
     this.resumptionHandleUsable = true;
     // A failed delete cannot make the next interview reuse the old row: every
@@ -3298,6 +3306,29 @@ export class InterviewerCore {
       return;
     }
 
+    if (this.name.startsWith("esp32")) {
+      // A completion is delivered once to the exact socket that started this
+      // generation. Never replay scores on reconnect, recovery or resync.
+      if (connection === this.scoreRecipient && connection === this.device) {
+        this.scoreRecipient = undefined;
+        this.sendJSON(connection, {
+          type: "interview_report",
+          reportId,
+          outcome: evaluation.outcome,
+          domain: buildInterviewTopic(this.selectedTopicIds).label,
+          scoreSummary: evaluation.scoreSummary.map(({ skill, skillset, score }) => ({
+            skill,
+            skillset,
+            score,
+          })),
+        });
+      }
+
+      this.sendStatus(connection, "complete");
+
+      return;
+    }
+
     const message: ReportReadyMessage = {
       type: "interview_report",
       reportId,
@@ -3408,7 +3439,7 @@ export class InterviewerCore {
       question: this.state.currentQuestion,
     };
 
-    if (this.state.reportId) {
+    if (this.state.reportId && !this.name.startsWith("esp32")) {
       message.reportId = this.state.reportId;
     }
 

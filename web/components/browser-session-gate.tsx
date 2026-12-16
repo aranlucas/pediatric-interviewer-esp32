@@ -1,5 +1,6 @@
 "use client";
 
+import { AccountButton } from "./account-button";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
@@ -20,6 +21,7 @@ type BrowserSessionGateProps = {
 };
 
 export function BrowserSessionGate({ children }: BrowserSessionGateProps) {
+  const [denial, setDenial] = useState<number>();
   const [attempt, setAttempt] = useState(0);
   const [session, setSession] = useState<BrowserSessionToken>();
   const sessionRef = useRef<BrowserSessionToken | undefined>(undefined);
@@ -68,6 +70,15 @@ export function BrowserSessionGate({ children }: BrowserSessionGateProps) {
           return;
         }
 
+        if (
+          failure instanceof SessionSetupError &&
+          (failure.status === 401 || failure.status === 403)
+        ) {
+          setDenial(failure.status);
+
+          return;
+        }
+
         setSetupError(
           failure instanceof Error
             ? failure.message
@@ -92,6 +103,10 @@ export function BrowserSessionGate({ children }: BrowserSessionGateProps) {
     setSetupError("");
     setAttempt((current) => current + 1);
   };
+
+  if (denial) {
+    return <AccountButton status={denial} />;
+  }
 
   if (!session) {
     return (

@@ -53,7 +53,7 @@ describe("signed web tokens", () => {
 
   it("enforces scope and subject constraints", async () => {
     await expect(
-      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, { now: NOW, scope: "report" }),
+      verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, { now: NOW, scope: "proxy" }),
     ).resolves.toBeNull();
     await expect(
       verifyWebToken(CROSS_RUNTIME_CONNECT_TOKEN, SECRET, {

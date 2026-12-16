@@ -1,3 +1,4 @@
+import { guardSocket, sessionActive, type SessionService } from "./socket-session";
 import { reportObjectKeys } from "./report-artifacts";
 import { Hono } from "hono";
 
@@ -5,6 +6,7 @@ import { interviewerLobbyKind, isAllowedWebOrigin, verifyWebToken } from "./web-
 import { workerLog } from "./log";
 
 export interface WorkerEnv {
+  AUTH_SERVICE?: SessionService;
   DEVICE_TOKEN: string;
   WEB_TOKEN_SECRET: string;
   WEB_ORIGINS: string;
@@ -154,13 +156,18 @@ async function authorizedReport(
   request: Request,
   env: WorkerEnv,
   key: string,
+  artifact: string,
 ): Promise<AuthorizedReport | null> {
   const bearer = requestBearerToken(request);
 
   if (bearer) {
-    const claims = await verifyWebToken(bearer, env.WEB_TOKEN_SECRET, { scope: "report" });
+    const claims = await verifyWebToken(bearer, env.WEB_TOKEN_SECRET);
 
-    if (!claims) {
+    if (claims?.scope === "operator" && claims.sub === artifact) {
+      return { object: await env.INTERVIEW_REPORTS.get(key) };
+    }
+
+    if (claims?.scope !== "proxy") {
       return null;
     }
 
@@ -176,13 +183,7 @@ async function authorizedReport(
     return { object };
   }
 
-  // Device report access intentionally accepts only the header. Query-string
-  // device tokens are never considered on HTTP report/recovery routes.
-  if (!(await verifyDeviceToken(requestDeviceHeaderToken(request), env.DEVICE_TOKEN))) {
-    return null;
-  }
-
-  return { object: await env.INTERVIEW_REPORTS.get(key) };
+  return null;
 }
 
 function healthResponse(): Response {
@@ -224,7 +225,7 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
     const suffix = cheatsheetSuffix ? "-cheatsheet" : "";
     const keys = reportObjectKeys(reportId);
     const key = cheatsheetSuffix ? keys.cheatsheet : format === "json" ? keys.json : keys.markdown;
-    const access = await authorizedReport(context.req.raw, context.env, key);
+    const access = await authorizedReport(context.req.raw, context.env, key, reportMatch[0]);
 
     if (!access) {
       return unauthorizedResponse();
@@ -250,7 +251,12 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
     const request = context.req.raw;
     const env = context.env;
 
-    if (!(await verifyDeviceToken(requestDeviceHeaderToken(request), env.DEVICE_TOKEN))) {
+    if (
+      !(await verifyWebToken(requestBearerToken(request), env.WEB_TOKEN_SECRET, {
+        scope: "recover",
+        subject: request.headers.get("X-Durable-Object-Id") ?? "",
+      }))
+    ) {
       return unauthorizedResponse();
     }
 
@@ -274,6 +280,8 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
   app.notFound(async (context) => {
     const request = context.req.raw;
     const env = context.env;
+
+    let revalidate: (() => Promise<boolean>) | undefined;
 
     const routed = await routeAgentRequest(request, env, {
       // The routing hook promises a response even when validation is synchronous.
@@ -321,7 +329,15 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
             },
           );
 
-          if (!claims) {
+          const ticket = requestQueryToken(upgradeRequest);
+
+          if (!claims || !ticket) {
+            return unauthorizedResponse();
+          }
+
+          revalidate = () => sessionActive(env.AUTH_SERVICE, ticket);
+
+          if (!(await revalidate())) {
             return unauthorizedResponse();
           }
 
@@ -344,6 +360,10 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
         return undefined;
       },
     });
+
+    if (routed && revalidate) {
+      return guardSocket(routed, revalidate);
+    }
 
     return routed ?? errorResponse("not_found", 404);
   });

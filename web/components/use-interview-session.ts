@@ -267,6 +267,7 @@ export function useInterviewSession({
   );
 
   const agentQuery = useMemo(() => ({ token: sessionToken }), [sessionToken]);
+  const openedWith = useRef<string | null>(null);
 
   const agent = useAgent<InterviewState>({
     agent: "PediatricInterviewer",
@@ -279,6 +280,7 @@ export function useInterviewSession({
     maxReconnectionDelay: 30_000,
     reconnectionDelayGrowFactor: 1.8,
     onOpen: () => {
+      openedWith.current = sessionToken;
       const reconnecting = hadConnectionRef.current;
       hadConnectionRef.current = true;
       setConnected(true);
@@ -308,7 +310,12 @@ export function useInterviewSession({
         setError("");
       }
     },
-    onClose: () => {
+    onClose: (event) => {
+      if (connectionEnabled && (event.code === 4001 || openedWith.current === sessionToken)) {
+        openedWith.current = null;
+        onRefreshSession();
+      }
+
       audioRef.current?.setListening(false);
       audioRef.current?.interruptPlayback();
       setConnected(false);

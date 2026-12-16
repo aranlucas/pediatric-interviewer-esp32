@@ -1,3 +1,12 @@
+import type * as Access from "@/lib/access";
+import { principal, socketSession } from "@/lib/access";
+
+vi.mock("@/lib/access", async (importOriginal) => ({
+  ...(await importOriginal<typeof Access>()),
+  socketSession: vi.fn(() => Promise.resolve({ sub: "operator", sid: "local-session" })),
+  principal: vi.fn(() => Promise.resolve("operator")),
+}));
+
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { z } from "zod";
@@ -57,7 +66,8 @@ describe("session token route", () => {
       .parse(await response.json());
 
     expect(payload.room).toMatch(/^web-[0-9a-f]{32}$/u);
-    expect(payload.expiresAt).toBeGreaterThan(Date.now() + 7_100_000);
+    expect(payload.expiresAt).toBeGreaterThan(Date.now() + 50_000);
+    expect(payload.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
     await expect(verifyAccessToken(payload.token, SECRET, "connect")).resolves.toMatchObject({
       sub: payload.room,
     });
@@ -106,6 +116,7 @@ describe("session token route", () => {
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
       scope: "owner",
+      owner: "operator",
     });
 
     getCloudflareContext.mockResolvedValue({
@@ -135,6 +146,7 @@ describe("session token route", () => {
       sub: "web-fedcba9876543210fedcba9876543210",
       exp: Math.floor(Date.now() / 1_000) + 300,
       scope: "owner",
+      owner: "operator",
     });
 
     getCloudflareContext.mockResolvedValue({
@@ -190,12 +202,13 @@ describe("session token route", () => {
 });
 
 describe("private report proxy", () => {
-  it("forwards a valid report-scoped cookie only through the service binding", async () => {
+  it("exchanges a valid download cookie only through the service binding", async () => {
     const reportToken = await createAccessToken(SECRET, {
       v: 1,
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     const serviceFetch = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(
@@ -223,7 +236,9 @@ describe("private report proxy", () => {
     expect(serviceFetch).toHaveBeenCalledOnce();
     const upstream = serviceFetch.mock.calls[0]?.[0];
     expect(new URL(upstream.url).pathname).toBe(`/interviewer/reports/${REPORT_ID}.md`);
-    expect(upstream.headers.get("Authorization")).toBe(`Bearer ${reportToken}`);
+    const bearer = upstream.headers.get("Authorization")?.slice(7);
+    expect(bearer).not.toBe(reportToken);
+    await expect(verifyAccessToken(bearer, SECRET, "proxy")).resolves.toMatchObject({ sub: ROOM });
   });
 
   it("rejects a missing report cookie without calling the service binding", async () => {
@@ -231,7 +246,8 @@ describe("private report proxy", () => {
       v: 1,
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     const serviceFetch = vi.fn<(request: Request) => Promise<Response>>();
@@ -268,14 +284,16 @@ describe("private report proxy", () => {
       v: 1,
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) - 1,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     const wrongSubject = await createAccessToken(SECRET, {
       v: 1,
       sub: "device-room",
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     const serviceFetch = vi.fn<(request: Request) => Promise<Response>>();
@@ -309,7 +327,8 @@ describe("private report proxy", () => {
       v: 1,
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     const serviceFetch = vi
@@ -341,7 +360,8 @@ describe("private report proxy", () => {
       v: 1,
       sub: ROOM,
       exp: Math.floor(Date.now() / 1_000) + 300,
-      scope: "report",
+      scope: "download",
+      owner: "operator",
     });
 
     getCloudflareContext.mockResolvedValue({
@@ -361,4 +381,71 @@ describe("private report proxy", () => {
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "report_unavailable" });
   });
+});
+
+it.each([401, 403, 503] as const)(
+  "blocks room creation and private reads before storage (%i)",
+  async (status) => {
+    vi.mocked(principal).mockResolvedValueOnce(status);
+    vi.mocked(socketSession).mockResolvedValueOnce(status);
+    expect(
+      (
+        await createSession(
+          new Request("https://oral.example/api/session", {
+            method: "POST",
+            headers: { Origin: "https://oral.example" },
+          }),
+        )
+      ).status,
+    ).toBe(status);
+    expect(
+      (
+        await getReport(new Request(`https://oral.example/api/reports/${REPORT_ID}?kind=report`), {
+          params: Promise.resolve({ reportId: REPORT_ID }),
+        })
+      ).status,
+    ).toBe(status);
+    expect(getCloudflareContext).not.toHaveBeenCalled();
+  },
+);
+
+it("rejects both room cookies after switching allowed accounts", async () => {
+  getCloudflareContext.mockResolvedValue({
+    env: {
+      WEB_TOKEN_SECRET: SECRET,
+      SESSION_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    },
+  });
+  const origin = "https://oral.example";
+
+  const start = await createSession(
+    new Request(origin + "/api/session", { method: "POST", headers: { origin } }),
+  );
+
+  const cookie = start.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+
+  const { room } = z.object({ room: z.string() }).parse(await start.json());
+  vi.mocked(principal).mockResolvedValueOnce("other");
+  vi.mocked(socketSession).mockResolvedValueOnce({ sub: "other", sid: "other-session" });
+  expect(
+    (
+      await createSession(
+        new Request(origin + "/api/session?room=" + room, {
+          method: "POST",
+          headers: { origin, cookie },
+        }),
+      )
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await getReport(
+        new Request(`${origin}/api/reports/${REPORT_ID}?kind=report`, { headers: { cookie } }),
+        { params: Promise.resolve({ reportId: REPORT_ID }) },
+      )
+    ).status,
+  ).toBe(401);
 });

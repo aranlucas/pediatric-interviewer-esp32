@@ -1,4 +1,6 @@
+import { isDenied, principal, denied } from "./access";
 import {
+  createAccessToken,
   getCookie,
   isReportId,
   isWebRoom,
@@ -37,6 +39,12 @@ export function createReportHandler(environment: () => Promise<EnvironmentContex
       return json({ error: "invalid_report" }, 400);
     }
 
+    const user = await principal(request.headers);
+
+    if (isDenied(user)) {
+      return denied(user);
+    }
+
     let env: ReportEnv;
 
     try {
@@ -47,14 +55,19 @@ export function createReportHandler(environment: () => Promise<EnvironmentContex
 
     const secret = env.WEB_TOKEN_SECRET;
 
-    if (!secret?.trim()) {
+    if (!secret?.trim() || secret.length < 32) {
       return json({ error: "report_auth_not_configured" }, 503);
     }
 
     const reportToken = getCookie(request.headers.get("cookie"), REPORT_TOKEN_COOKIE);
-    const reportPayload = await verifyAccessToken(reportToken, secret, "report");
+    const reportPayload = await verifyAccessToken(reportToken, secret, "download");
 
-    if (!reportToken || !reportPayload || !isWebRoom(reportPayload.sub)) {
+    if (
+      !reportToken ||
+      !reportPayload ||
+      reportPayload.owner !== user ||
+      !isWebRoom(reportPayload.sub)
+    ) {
       return json({ error: "unauthorized" }, 401);
     }
 
@@ -68,10 +81,18 @@ export function createReportHandler(environment: () => Promise<EnvironmentContex
     upstreamUrl.search = "";
 
     try {
+      // Never give the browser a bearer credential accepted by the Worker.
+      const bearer = await createAccessToken(secret, {
+        v: 1,
+        scope: "proxy",
+        sub: reportPayload.sub,
+        exp: Math.floor(Date.now() / 1000) + 30,
+      });
+
       const upstreamResponse = await env.INTERVIEWER_SERVICE.fetch(
         new Request(upstreamUrl, {
           method: "GET",
-          headers: { Authorization: `Bearer ${reportToken}` },
+          headers: { Authorization: `Bearer ${bearer}` },
         }),
       );
 

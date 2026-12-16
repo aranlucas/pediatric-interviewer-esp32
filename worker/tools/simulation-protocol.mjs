@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+const scores = z
+  .array(
+    z.object({ skill: z.string(), skillset: z.string(), score: z.number().int().min(1).max(3) }),
+  )
+  .min(1);
+
 // Validate the wire fields these tools consume. Unrelated server fields are
 // intentionally ignored so new protocol metadata remains backwards compatible.
 export const serverMessageSchema = z.discriminatedUnion("type", [
@@ -22,7 +28,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("interview_report"),
     reportId: z.string().min(1),
     outcome: z.string(),
-    reviewPath: z.string(),
+    scoreSummary: scores,
   }),
   z.object({
     type: z.literal("opening_audio_fallback"),
@@ -36,7 +42,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
 export const interviewReportSchema = z.object({
   reportId: z.string().min(1),
   outcome: z.string(),
-  reviewPath: z.string(),
+  scoreSummary: scores,
 });
 
 const audioTurnSchema = z.object({

@@ -1,10 +1,14 @@
+import { headers } from "next/headers";
+import { isDenied, principal } from "@/lib/access";
+import { AccountButton } from "@/components/account-button";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { ReportLibraryDetail, ReportsConfigurationError } from "@/components/report-library";
 import { getCompletedReport, getReportMarkdown, type ReportDocumentKind } from "@/lib/reports";
 import {
-  publicReportsEnabled,
+  isOperator,
+  reportLibraryEnabled,
   reportsEnvironment,
   reportsTimezone,
 } from "@/lib/reports-environment";
@@ -30,13 +34,23 @@ export default async function ReportPage({ params, searchParams }: ReportPagePro
 
   const kind: ReportDocumentKind = view === "cheatsheet" ? "cheatsheet" : "report";
 
+  const user = await principal(await headers());
+
+  if (isDenied(user)) {
+    return <AccountButton status={user} />;
+  }
+
   const env = await reportsEnvironment();
+
+  if (!isOperator(env, user)) {
+    return <AccountButton status={403} />;
+  }
 
   if (!env?.INTERVIEW_REPORTS) {
     return <ReportsConfigurationError />;
   }
 
-  if (!publicReportsEnabled(env)) {
+  if (!reportLibraryEnabled(env)) {
     notFound();
   }
 

@@ -1,3 +1,4 @@
+import { socketSession, denied } from "./access";
 import {
   type AccessTokenScope,
   createAccessToken,
@@ -11,10 +12,7 @@ import {
 
 import type { EnvironmentContext, ErrorResponse, SessionResponse } from "@/lib/route-types";
 
-// The SDK reuses this room-scoped handshake credential across transient
-// socket retries so its exponential backoff remains intact. Terminal auth
-// failures are recovered explicitly by the UI with a newly minted token.
-const CONNECT_TOKEN_TTL_SECONDS = 2 * 60 * 60;
+const CONNECT_TOKEN_TTL_SECONDS = 60;
 
 const REPORT_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
@@ -55,6 +53,14 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
       return json({ error: "invalid_room" }, 400);
     }
 
+    const session = await socketSession(request.headers);
+
+    if (!(session instanceof Object)) {
+      return denied(session);
+    }
+
+    const user = session.sub;
+
     let env: SessionEnv;
 
     try {
@@ -88,7 +94,7 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
 
       const owner = await verifyAccessToken(ownerToken, secret, "owner");
 
-      if (!owner || owner.sub !== room) {
+      if (!owner || owner.owner !== user || owner.sub !== room) {
         return json({ error: "session_owner_required" }, 401);
       }
     }
@@ -111,11 +117,18 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
     const now = Math.floor(Date.now() / 1_000);
 
     const signToken = (scope: AccessTokenScope, ttl: number) =>
-      createAccessToken(secret, { v: 1, sub: room, exp: now + ttl, scope });
+      createAccessToken(secret, {
+        v: 1,
+        sid: scope === "connect" ? session.sid : undefined,
+        owner: scope === "connect" ? undefined : user,
+        sub: room,
+        exp: now + ttl,
+        scope,
+      });
 
     const [connectToken, reportToken, ownerToken] = await Promise.all([
       signToken("connect", CONNECT_TOKEN_TTL_SECONDS),
-      signToken("report", REPORT_TOKEN_TTL_SECONDS),
+      signToken("download", REPORT_TOKEN_TTL_SECONDS),
       requestedRoom ? undefined : signToken("owner", SESSION_OWNER_TTL_SECONDS),
     ]);
 

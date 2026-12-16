@@ -1,3 +1,6 @@
+import { headers } from "next/headers";
+import { isDenied, principal } from "@/lib/access";
+import { AccountButton } from "@/components/account-button";
 import type { Metadata } from "next";
 
 import {
@@ -7,7 +10,8 @@ import {
 } from "@/components/report-library";
 import { listCompletedReports } from "@/lib/reports";
 import {
-  publicReportsEnabled,
+  isOperator,
+  reportLibraryEnabled,
   reportsEnvironment,
   reportsTimezone,
 } from "@/lib/reports-environment";
@@ -16,17 +20,27 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Interview Reports · Angry Cat Oral Boards",
-  description: "Public completed oral-board report library.",
+  description: "Curated completed oral-board report library.",
 };
 
 export default async function ReportsPage() {
+  const user = await principal(await headers());
+
+  if (isDenied(user)) {
+    return <AccountButton status={user} />;
+  }
+
   const env = await reportsEnvironment();
+
+  if (!isOperator(env, user)) {
+    return <AccountButton status={403} />;
+  }
 
   if (!env?.INTERVIEW_REPORTS) {
     return <ReportsConfigurationError />;
   }
 
-  if (!publicReportsEnabled(env)) {
+  if (!reportLibraryEnabled(env)) {
     return <ReportsDisabled />;
   }
 
