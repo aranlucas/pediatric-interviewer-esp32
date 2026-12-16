@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 import { ReportLibraryDetail, ReportsConfigurationError } from "@/components/report-library";
 import { getCompletedReport, getReportMarkdown, type ReportDocumentKind } from "@/lib/reports";
 import {
+  isOperator,
   reportLibraryEnabled,
   reportsEnvironment,
   reportsTimezone,
@@ -40,6 +41,10 @@ export default async function ReportPage({ params, searchParams }: ReportPagePro
   }
 
   const env = await reportsEnvironment();
+
+  if (!isOperator(env, user)) {
+    return <AccountButton status={403} />;
+  }
 
   if (!env?.INTERVIEW_REPORTS) {
     return <ReportsConfigurationError />;

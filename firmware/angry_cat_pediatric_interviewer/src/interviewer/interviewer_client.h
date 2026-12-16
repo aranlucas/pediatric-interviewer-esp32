@@ -27,7 +27,6 @@ enum class InterviewerEventType : uint8_t {
   Metrics,
   AudioUnavailable,
   ReportReady,
-  ReviewLoading,
   ReviewReady,
   ReviewUnavailable,
   Complete,
@@ -41,7 +40,6 @@ struct DeviceInterviewScore {
   char skillset[96] = {};
   char skill[24] = {};
   uint8_t score = 0;
-  char rationale[320] = {};
 };
 
 struct DeviceInterviewReport {
@@ -49,7 +47,6 @@ struct DeviceInterviewReport {
   char reportId[40] = {};
   char domain[64] = {};
   char outcome[16] = {};
-  char examinerSummary[1024] = {};
   uint8_t scoreCount = 0;
   DeviceInterviewScore scores[kMaximumInterviewScores];
 };
@@ -72,9 +69,7 @@ public:
                   QueueHandle_t eventQueue, std::atomic_bool &stopRequested,
                   std::atomic_bool &commitTurnRequested,
                   QueueHandle_t simulatorTextAnswerQueue = nullptr);
-  bool fetchReport(const char *reportId, QueueHandle_t eventQueue);
   const DeviceInterviewReport &report() const { return report_; }
-  const char *lastReportId() const { return lastReportId_; }
   void clearReport();
 #if defined(ANGRY_CAT_SIMULATOR)
   static bool runPlaybackBufferSelfTest();
@@ -82,5 +77,4 @@ public:
 
 private:
   DeviceInterviewReport report_;
-  char lastReportId_[40] = {};
 };

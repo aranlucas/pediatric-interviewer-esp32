@@ -21,7 +21,11 @@ const identity = z.object({
   iss: z.literal(issuer),
   sub: z.string().min(1),
   exp: z.number(),
-  email: z.string().min(1),
+});
+
+const profile = z.object({
+  sub: z.string().min(1),
+  email: z.string().min(1).nullish(),
   email_verified: z.boolean().optional(),
   name: z.string().nullish(),
 });
@@ -65,37 +69,54 @@ export function createAuth(env: Config, withProvider: boolean) {
                 providerId,
                 clientId: env.BETTER_AUTH_CLIENT_ID,
                 clientSecret: env.BETTER_AUTH_CLIENT_SECRET,
-                tokenEndpointAuth: { method: "client_secret_post" },
+                authentication: "basic",
                 discoveryUrl: issuer + "/.well-known/openid-configuration",
                 scopes,
                 pkce: true,
                 requireIdTokenVerification: true,
                 disableProviderLogout: true,
                 // genericOAuth verifies the ID token and nonce before invoking this hook.
-                getUserInfo(tokens) {
+                async getUserInfo(tokens) {
                   if (
+                    !tokens.accessToken ||
                     !tokens.idToken ||
                     decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
                     !scopes.every((scope) => tokens.scopes?.includes(scope))
                   ) {
-                    return Promise.resolve(null);
+                    return null;
                   }
 
                   const result = identity.safeParse(decodeJwt(tokens.idToken));
 
                   if (!result.success || !allowed.has(result.data.sub)) {
-                    return Promise.resolve(null);
+                    return null;
                   }
 
-                  const claims = result.data;
-
-                  return Promise.resolve({
-                    id: claims.sub,
-                    sub: claims.sub,
-                    email: claims.email,
-                    emailVerified: claims.email_verified === true,
-                    name: claims.name ?? claims.sub,
+                  const response = await fetch(issuer + "/oauth2/userinfo", {
+                    headers: { Authorization: "Bearer " + tokens.accessToken },
+                    redirect: "error",
+                    signal: AbortSignal.timeout(5000),
                   });
+
+                  if (!response.ok) {
+                    return null;
+                  }
+
+                  const info = profile.safeParse(await response.json());
+
+                  if (!info.success || info.data.sub !== result.data.sub) {
+                    return null;
+                  }
+
+                  const { sub, email, name, email_verified: verified } = info.data;
+
+                  return {
+                    id: sub,
+                    sub,
+                    email: email ?? sub + "@users.sidequest.invalid",
+                    emailVerified: Boolean(email && verified),
+                    name: name ?? sub,
+                  };
                 },
               },
             ],
@@ -107,7 +128,7 @@ export function createAuth(env: Config, withProvider: boolean) {
   return auth;
 }
 
-export async function authorize(env: Config, headers: Headers) {
+export async function authorizedSession(env: Config, headers: Headers) {
   try {
     const auth = createAuth(env, false);
     const session = await auth.api.getSession({ headers });
@@ -119,8 +140,41 @@ export async function authorize(env: Config, headers: Headers) {
     const accounts = await auth.api.listUserAccounts({ headers });
     const sub = accounts.find((account) => account.providerId === providerId)?.accountId;
 
-    return sub && subjects(env).has(sub) ? sub : 403;
+    return sub && subjects(env).has(sub) ? { sub, sid: session.session.id } : 403;
   } catch {
     return 503;
   }
+}
+
+export async function authorize(env: Config, headers: Headers) {
+  const session = await authorizedSession(env, headers);
+
+  return session instanceof Object ? session.sub : session;
+}
+
+const liveSession = z.object({ userId: z.string(), expiresAt: z.coerce.date() });
+const linkedAccount = z.object({ accountId: z.string() });
+
+export async function sessionActive(env: Config, sid: string) {
+  const { adapter } = await createAuth(env, false).$context;
+
+  const session = liveSession.safeParse(
+    await adapter.findOne({ model: "session", where: [{ field: "id", value: sid }] }),
+  );
+
+  if (!session.success || session.data.expiresAt.getTime() <= Date.now()) {
+    return false;
+  }
+
+  const account = linkedAccount.safeParse(
+    await adapter.findOne({
+      model: "account",
+      where: [
+        { field: "userId", value: session.data.userId },
+        { field: "providerId", value: providerId },
+      ],
+    }),
+  );
+
+  return account.success && subjects(env).has(account.data.accountId);
 }

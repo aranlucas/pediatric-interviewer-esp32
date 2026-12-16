@@ -40,12 +40,12 @@ No Auth admin role is needed.
 
 On [the operator page](https://auth.aranlucas.workers.dev/account/operator)
 use **Create client** for a confidential web client per environment, authorization
-code with PKCE, client_secret_post and scopes `openid profile email`.
+code with PKCE, HTTP Basic (client_secret_basic) and scopes `openid profile email`.
 
-| Environment    | Callback                                                                        |
-| -------------- | ------------------------------------------------------------------------------- |
-| Production     | https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest |
-| Local Portless | https://pediatric-interviewer-esp32.localhost/api/auth/callback/sidequest       |
+| Environment | Callback                                                                            |
+| ----------- | ----------------------------------------------------------------------------------- |
+| Production  | https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest     |
+| Development | https://angry-cat-oral-boards-dev.aranlucas.workers.dev/api/auth/callback/sidequest |
 
 Sign-out clears the local session and returns to the app root. Register no
 post-logout URI. Shared Auth retains its own session.
@@ -56,8 +56,7 @@ post-logout URI. Shared Auth retains its own session.
   uses emulated D1 and R2. After generating the OpenNext config, initialize
   local D1 with `pnpm exec wrangler d1 execute AUTH_DB --local --config .opennext-wrangler.json --file migrations/0001_auth.sql`.
 - Set `AUTH_DATABASE_ID` for production builds and `BETTER_AUTH_URL` to the
-  callback origin (production default, export https://pediatric-interviewer-esp32.localhost
-  for local development). Optionally export comma-separated `OPERATOR_SUBS`
+  callback origin. For interactive development use the registered HTTPS development host with isolated Workers, D1 and R2. Point both INTERVIEWER_SERVICE and AUTH_SERVICE at the development pair and configure WEB_ORIGINS and NEXT_PUBLIC_AGENT_HOST accordingly. Loopback development uses mocked sign-in only. Optionally export comma-separated `OPERATOR_SUBS`
   at build time for trusted operators who may recover interviews and read
   any private report by ID. These IDs must also appear in `INTERVIEWER_SUBS`.
   Empty disables operator access.
@@ -71,14 +70,12 @@ post-logout URI. Shared Auth retains its own session.
 ## Session and privacy boundary
 
 `POST /api/session` requires a currently allowlisted Better Auth session and the same origin and creates a random
-`web-<32 lowercase hex>` room. It returns a two-hour room-scoped connection
-token and sets separate signed owner/report capabilities in Secure, HttpOnly,
+`web-<32 lowercase hex>` room. It returns a 60-second room-scoped handshake ticket bound to the local session and sets separate signed owner/report capabilities in Secure, HttpOnly,
 SameSite cookies. Refreshing with `?room=...` requires that room's owner cookie and the original account.
 Knowing a room name does not confer ownership. The rate limiter allows 12
 session requests per client IP per minute.
 
-The browser reuses its connection token across transient SDK reconnects;
-a terminal failure exposes an explicit token-refresh action. Microphone failure
+The browser refreshes the ticket through authenticated session setup after disconnect. The interviewer checks the local session and subject through AUTH_SERVICE on every upgrade and every five seconds while connected. Logout, expiry and allowlist removal close sockets across tabs on the next check. A stalled check closes the relay eight seconds after its last successful check. Microphone failure
 leaves playback, captions and typed answers available.
 
 `/api/reports/<report-id>?kind=report|cheatsheet` proxies private downloads
@@ -90,7 +87,7 @@ format and device/operator access.
 
 ## Publishing a reviewed report collection
 
-`/reports` and `/api/report-library/<report-id>` form a read-only library for signed-in, allowlisted users
+`/reports` and `/api/report-library/<report-id>` form a read-only library for signed-in operators in both allowlists
 only when `REPORT_LIBRARY_ENABLED=true`. They read
 `pediatric-oral-boards/public-reports/`, never the private
 `pediatric-oral-boards/reports/` prefix.

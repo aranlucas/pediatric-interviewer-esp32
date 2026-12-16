@@ -29,7 +29,11 @@ describe("report library downloads", () => {
     });
 
     getCloudflareContext.mockResolvedValue({
-      env: { INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "true" },
+      env: {
+        OPERATOR_SUBS: "operator",
+        INTERVIEW_REPORTS: { get },
+        REPORT_LIBRARY_ENABLED: "true",
+      },
     });
 
     const response = await downloadReport(
@@ -58,7 +62,11 @@ describe("report library downloads", () => {
     });
 
     getCloudflareContext.mockResolvedValue({
-      env: { INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "true" },
+      env: {
+        OPERATOR_SUBS: "operator",
+        INTERVIEW_REPORTS: { get },
+        REPORT_LIBRARY_ENABLED: "true",
+      },
     });
 
     const response = await downloadReport(
@@ -77,7 +85,11 @@ describe("report library downloads", () => {
   it("returns not found for a missing public artifact", async () => {
     const get = vi.fn().mockResolvedValue(null);
     getCloudflareContext.mockResolvedValue({
-      env: { INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "true" },
+      env: {
+        OPERATOR_SUBS: "operator",
+        INTERVIEW_REPORTS: { get },
+        REPORT_LIBRARY_ENABLED: "true",
+      },
     });
 
     const response = await downloadReport(
@@ -92,7 +104,11 @@ describe("report library downloads", () => {
   it("does not read the bucket while public reports are disabled", async () => {
     const get = vi.fn();
     getCloudflareContext.mockResolvedValue({
-      env: { INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "false" },
+      env: {
+        OPERATOR_SUBS: "operator",
+        INTERVIEW_REPORTS: { get },
+        REPORT_LIBRARY_ENABLED: "false",
+      },
     });
 
     const response = await downloadReport(
@@ -136,3 +152,28 @@ it.each([401, 403, 503] as const)(
     expect(getCloudflareContext).not.toHaveBeenCalled();
   },
 );
+
+it("denies ordinary interviewers on all curated routes", async () => {
+  const get = vi.fn();
+  getCloudflareContext.mockResolvedValue({
+    env: { OPERATOR_SUBS: "admin", INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "true" },
+  });
+  const { default: index } = await import("@/app/reports/page");
+  const { default: detail } = await import("@/app/reports/[reportId]/page");
+  expect(await index()).toMatchObject({ props: { status: 403 } });
+  expect(
+    await detail({
+      params: Promise.resolve({ reportId: REPORT_ID }),
+      searchParams: Promise.resolve({}),
+    }),
+  ).toMatchObject({ props: { status: 403 } });
+  expect(
+    (
+      await downloadReport(
+        new Request(`https://oral.example/api/report-library/${REPORT_ID}?kind=json`),
+        { params: Promise.resolve({ reportId: REPORT_ID }) },
+      )
+    ).status,
+  ).toBe(403);
+  expect(get).not.toHaveBeenCalled();
+});

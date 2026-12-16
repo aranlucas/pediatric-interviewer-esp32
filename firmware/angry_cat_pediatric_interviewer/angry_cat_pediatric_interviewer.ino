@@ -538,10 +538,6 @@ void renderReviewScreen() {
              averageTenths / 10, averageTenths % 10);
     display.fillRoundRect(37, 139, 246, 26, 13, RGB565(232, 238, 246));
     drawCentered(average, kScreenWidth / 2, 147, 1, RGB565(63, 74, 96));
-    setFont(1, RGB565(95, 77, 128));
-    display.setCursor(22, 181);
-    display.print("EXAMINER SUMMARY");
-    drawWrappedBlock(report.examinerSummary, 22, 202, 46, 14, 15, kInk);
   } else {
     const DeviceInterviewScore &score = report.scores[reviewPage - 1];
     drawWrappedBlock(score.skillset, 22, 109, 46, 3, 14, kInk);
@@ -552,10 +548,6 @@ void renderReviewScreen() {
              score.score);
     display.fillRoundRect(27, 154, 266, 27, 13, RGB565(232, 238, 246));
     drawCentered(scoreLabel, kScreenWidth / 2, 163, 1, RGB565(63, 74, 96));
-    setFont(1, RGB565(95, 77, 128));
-    display.setCursor(22, 201);
-    display.print("WHY THIS SCORE");
-    drawWrappedBlock(score.rationale, 22, 223, 46, 12, 15, kInk);
   }
 
   char reportLabel[32];
@@ -616,8 +608,10 @@ void sessionTask(void *) {
                              simulatorTextAnswerQueue
 #endif
       );
-  if (finished && interviewer.lastReportId()[0] != '\0') {
-    interviewer.fetchReport(interviewer.lastReportId(), eventQueue);
+  if (finished && interviewer.report().ready) {
+    InterviewerEvent event;
+    event.type = InterviewerEventType::ReviewReady;
+    xQueueSend(eventQueue, &event, pdMS_TO_TICKS(20));
   }
   sessionTaskRunning.store(false);
   vTaskDelete(nullptr);
@@ -768,12 +762,6 @@ void processInterviewerEvents() {
       Serial.println("SIM_INTEGRATION: report saved");
 #endif
       break;
-    case InterviewerEventType::ReviewLoading:
-      reviewLoading = true;
-      snprintf(statusDetail, sizeof(statusDetail), "LOADING REVIEW FROM R2");
-      screenDirty = true;
-      Serial.printf("Interviewer report: %s\n", event.text);
-      break;
     case InterviewerEventType::ReviewReady:
       reviewLoading = false;
       if (appView == AppView::Interview) {
@@ -781,7 +769,7 @@ void processInterviewerEvents() {
         appView = AppView::Review;
         screenDirty = true;
       }
-      Serial.printf("Interviewer report ready on device: %s\n", event.text);
+      Serial.println("Interviewer scores ready on device");
 #if defined(ANGRY_CAT_SIMULATOR_LIVE)
       if (simulatorLiveAnswerCount >= 6 && interviewer.report().ready &&
           interviewer.report().scoreCount > 0) {
@@ -808,13 +796,13 @@ void processInterviewerEvents() {
         screenDirty = true;
         break;
       }
-      reviewLoading = savedReportId[0] != '\0';
+      reviewLoading = interviewer.report().ready;
       snprintf(currentDomain, sizeof(currentDomain), "INTERVIEW COMPLETE");
       if (answeredQuestions >= totalQuestions) {
         snprintf(
             currentQuestion, sizeof(currentQuestion),
             "Six questions complete. Your review was published in Reports. "
-            "Loading report %.8s for this screen.",
+            "Reference %.8s.",
             savedReportId[0] == '\0' ? "pending" : savedReportId);
       } else {
         snprintf(currentQuestion, sizeof(currentQuestion),
@@ -825,7 +813,7 @@ void processInterviewerEvents() {
                  savedReportId[0] == '\0' ? "pending" : savedReportId);
       }
       setScreenStatus(ScreenStatus::Complete,
-                      reviewLoading ? "LOADING PUBLISHED REVIEW"
+                      reviewLoading ? "SHOWING SCORES"
                                     : "TAP TO CHOOSE ANOTHER TOPIC");
 #if defined(ANGRY_CAT_SIMULATOR_LIVE)
       Serial.println("SIM_INTEGRATION: interview complete");

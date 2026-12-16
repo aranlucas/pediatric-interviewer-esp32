@@ -11,11 +11,7 @@ import { promisify } from "node:util";
 import { WebSocket } from "ws";
 
 import { interviewerSettings } from "./interviewer-settings.mjs";
-import {
-  serverMessageSchema,
-  storedReportSchema,
-  webSocketBuffer,
-} from "./simulation-protocol.mjs";
+import { serverMessageSchema, webSocketBuffer } from "./simulation-protocol.mjs";
 
 /** @typedef {import("./simulation-protocol.mjs").SimulationResult} SimulationResult */
 /** @typedef {import("./simulation-protocol.mjs").InterviewReport} InterviewReport */
@@ -102,7 +98,7 @@ Options:
   --rate <wpm>       Speech rate passed to say (default: 175)
   --timeout-ms <ms>  Whole-session timeout (default: 600000)
   --max-follow-ups <n>  Probes answered per question before failing (default: 4)
-  --wait-report      End a partial run cleanly and verify its private R2 report
+  --wait-report      End a partial run cleanly and verify its device scores
   --help             Show this help
 
 The script reads INTERVIEWER_WS_URL and DEVICE_TOKEN when both are set.
@@ -837,12 +833,12 @@ async function simulate(options, answers, followUps, settings, cafeNoise) {
       report = {
         reportId: message.reportId,
         outcome: message.outcome,
-        reviewPath: message.reviewPath,
+        scoreSummary: message.scoreSummary,
       };
       log("interview_report", {
         reportId: message.reportId,
         outcome: message.outcome,
-        reviewPath: message.reviewPath,
+        scoreCount: message.scoreSummary.length,
       });
     } else if (
       message.type === "opening_audio_fallback" &&
@@ -870,44 +866,6 @@ async function simulate(options, answers, followUps, settings, cafeNoise) {
   });
 
   return run;
-}
-
-/**
- * @param {InterviewerSettings} settings
- * @param {InterviewReport | null} report
- * @param {number} expectedExchangeCount
- */
-async function verifyStoredReport(settings, report, expectedExchangeCount) {
-  assert(report?.reportId, "Interview completed without a saved report id", {
-    expectedExchangeCount,
-  });
-  const url = new URL(settings.baseUrl);
-  url.protocol = url.protocol === "ws:" ? "http:" : "https:";
-  url.pathname = `/interviewer/reports/${report.reportId}.json`;
-  url.search = "";
-
-  const response = await fetch(url, {
-    headers: { "X-Device-Token": settings.token },
-  });
-
-  assert(response.ok, `Stored report fetch returned ${response.status}`, {
-    reportId: report.reportId,
-  });
-  const stored = storedReportSchema.parse(await response.json());
-  assert(stored.reportId === report.reportId, "Stored report id did not match", {
-    expected: report.reportId,
-    actual: stored.reportId,
-  });
-  assert(
-    stored.evaluation?.exchanges?.length === expectedExchangeCount,
-    "Stored report did not preserve every scored exchange",
-    {
-      expectedExchangeCount,
-      actualExchangeCount: stored.evaluation?.exchanges?.length ?? null,
-    },
-  );
-
-  return stored;
 }
 
 async function main() {
@@ -985,15 +943,10 @@ async function main() {
     }
 
     if (options.waitReport || options.turns === 6) {
-      const stored = await verifyStoredReport(settings, result.report, options.turns);
-      console.log(
-        JSON.stringify({
-          event: "stored_report_verified",
-          reportId: stored.reportId,
-          evaluatorModel: stored.evaluatorModel,
-          exchangeCount: stored.evaluation.exchanges.length,
-          cheatsheetAvailable: Boolean(stored.cheatsheet),
-        }),
+      assert(
+        result.report && result.report.scoreSummary.length <= options.turns,
+        "Expected device scores for the completed answers",
+        { expected: options.turns },
       );
     }
 

@@ -1,10 +1,11 @@
 import { isDenied, principal, denied } from "./access";
 import { getPublicReportJson, publicReportObjectKey } from "@/lib/reports";
-import { reportLibraryEnabled } from "@/lib/reports-environment";
+import { isOperator, reportLibraryEnabled } from "@/lib/reports-environment";
 
 import type { ErrorResponse, ReportRouteContext } from "@/lib/route-types";
 
 export type ReportDownloadEnv = {
+  OPERATOR_SUBS?: string;
   INTERVIEW_REPORTS?: {
     get(key: string): Promise<Pick<R2ObjectBody, "body" | "size" | "text"> | null>;
   };
@@ -40,6 +41,10 @@ export function createReportDownloadHandler(environment: () => Promise<ReportDow
     }
 
     const env = await environment();
+
+    if (!isOperator(env, user)) {
+      return denied(403);
+    }
 
     if (!env?.INTERVIEW_REPORTS) {
       return json({ error: "report_service_not_configured" }, 503);

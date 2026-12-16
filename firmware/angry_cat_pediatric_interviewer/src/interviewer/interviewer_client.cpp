@@ -3,10 +3,8 @@
 #include <ArduinoJson.h>
 #include <AudioTools/Concurrency/RTOS/BufferRTOS.h>
 #include <AudioTools/CoreAudio/BaseStream.h>
-#include <HTTPClient.h>
 #include <WebSocketsClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <ctype.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
@@ -59,11 +57,6 @@ constexpr uint32_t kMicrophoneSettleMs = 120;
 constexpr uint32_t kAutomaticTurnSilenceMs = 5'000;
 constexpr uint8_t kDeviceQuestionCount = 6;
 constexpr char kDeviceDifficulty[] = "standard";
-constexpr uint32_t kReportConnectTimeoutMs = 10'000;
-constexpr uint32_t kReportResponseTimeoutMs = 15'000;
-constexpr int kMaximumReportBytes = 128 * 1024;
-constexpr uint8_t kReportDownloadAttempts = 4;
-constexpr uint32_t kReportRetryBaseDelayMs = 250;
 
 static_assert(kPlaybackPrebufferBytes < kPlaybackBufferBytes);
 static_assert(kPlaybackReceiveLowWaterBytes < kPlaybackReceiveHighWaterBytes);
@@ -257,20 +250,6 @@ String newSessionUrl() {
   return url;
 }
 
-String reportUrl(const char *reportId) {
-  String url = interviewerUrl();
-  if (!url.startsWith("wss://"))
-    return "";
-  url = "https://" + url.substring(6);
-  const int pathStart = url.indexOf('/', 8);
-  if (pathStart >= 0)
-    url.remove(pathStart);
-  url += "/interviewer/reports/";
-  url += reportId;
-  url += ".json";
-  return url;
-}
-
 bool validReportId(const char *value) {
   if (value == nullptr || strlen(value) != 36)
     return false;
@@ -344,162 +323,6 @@ bool InterviewerClient::runPlaybackBufferSelfTest() {
 
 void InterviewerClient::clearReport() {
   report_ = DeviceInterviewReport{};
-  lastReportId_[0] = '\0';
-}
-
-bool InterviewerClient::fetchReport(const char *reportId,
-                                    QueueHandle_t eventQueue) {
-  report_ = DeviceInterviewReport{};
-  if (!validReportId(reportId)) {
-    postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-              "The saved report ID was invalid.");
-    return false;
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-              "The review is published in Reports, but Wi-Fi disconnected "
-              "before it could be loaded here.");
-    return false;
-  }
-
-  postEvent(eventQueue, InterviewerEventType::ReviewLoading,
-            "Loading your published review from Reports.");
-  const String url = reportUrl(reportId);
-  if (url.isEmpty()) {
-    postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-              "Could not load the published report on this device.");
-    return false;
-  }
-
-  JsonDocument filter;
-  filter["reportId"] = true;
-  filter["topic"]["label"] = true;
-  filter["evaluation"]["outcome"] = true;
-  filter["evaluation"]["examinerSummary"] = true;
-  filter["evaluation"]["scoreSummary"][0]["skillset"] = true;
-  filter["evaluation"]["scoreSummary"][0]["skill"] = true;
-  filter["evaluation"]["scoreSummary"][0]["score"] = true;
-  filter["evaluation"]["scoreSummary"][0]["rationale"] = true;
-
-  JsonDocument document;
-  int contentLength = 0;
-  bool downloaded = false;
-  for (uint8_t attempt = 1; attempt <= kReportDownloadAttempts; ++attempt) {
-    if (WiFi.status() != WL_CONNECTED) {
-      postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-                "The review is published in Reports, but Wi-Fi disconnected "
-                "before it could be loaded here.");
-      return false;
-    }
-
-    WiFiClientSecure secureClient;
-    secureClient.setCACert(kPediatricInterviewerRootCa);
-    HTTPClient http;
-    if (!http.begin(secureClient, url)) {
-      Serial.printf("Interviewer report: attempt %u could not start HTTPS\n",
-                    attempt);
-    } else {
-      http.setConnectTimeout(kReportConnectTimeoutMs);
-      http.setTimeout(kReportResponseTimeoutMs);
-      http.useHTTP10(true);
-      http.addHeader("X-Device-Token", kPediatricInterviewerDeviceToken);
-      const int status = http.GET();
-      if (status == HTTP_CODE_OK) {
-        contentLength = http.getSize();
-        if (contentLength > kMaximumReportBytes) {
-          http.end();
-          postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-                    "The saved report was too large for the device review.");
-          return false;
-        }
-        document.clear();
-        const DeserializationError jsonError = deserializeJson(
-            document, http.getStream(), DeserializationOption::Filter(filter));
-        http.end();
-        if (!jsonError) {
-          downloaded = true;
-          break;
-        }
-        Serial.printf("Interviewer report: attempt %u/%u returned %d bytes "
-                      "with JSON error %s\n",
-                      attempt, kReportDownloadAttempts, contentLength,
-                      jsonError.c_str());
-      } else {
-        Serial.printf("Interviewer report: attempt %u/%u returned HTTP %d\n",
-                      attempt, kReportDownloadAttempts, status);
-        http.end();
-        if (attempt == kReportDownloadAttempts) {
-          char message[96];
-          snprintf(message, sizeof(message),
-                   "The review is saved, but report download returned HTTP "
-                   "%d.",
-                   status);
-          postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-                    message);
-          return false;
-        }
-      }
-    }
-
-    if (attempt < kReportDownloadAttempts) {
-      const uint32_t retryDelayMs = kReportRetryBaseDelayMs << (attempt - 1);
-      Serial.printf("Interviewer report: retrying in %lu ms\n",
-                    static_cast<unsigned long>(retryDelayMs));
-      delay(retryDelayMs);
-    }
-  }
-  if (!downloaded) {
-    postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-              "Could not read the complete saved review after four attempts.");
-    return false;
-  }
-
-  const char *storedReportId = document["reportId"] | "";
-  const char *domain = document["topic"]["label"] | "";
-  const char *outcome = document["evaluation"]["outcome"] | "";
-  const char *summary = document["evaluation"]["examinerSummary"] | "";
-  JsonArrayConst scores =
-      document["evaluation"]["scoreSummary"].as<JsonArrayConst>();
-  if (strcmp(storedReportId, reportId) != 0 || domain[0] == '\0' ||
-      outcome[0] == '\0' || summary[0] == '\0' || scores.size() == 0 ||
-      scores.size() > kMaximumInterviewScores) {
-    postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-              "The saved report was missing required review fields.");
-    return false;
-  }
-
-  snprintf(report_.reportId, sizeof(report_.reportId), "%s", storedReportId);
-  snprintf(report_.domain, sizeof(report_.domain), "%s", domain);
-  snprintf(report_.outcome, sizeof(report_.outcome), "%s", outcome);
-  snprintf(report_.examinerSummary, sizeof(report_.examinerSummary), "%s",
-           summary);
-  for (JsonObjectConst score : scores) {
-    const char *skillset = score["skillset"] | "";
-    const char *skill = score["skill"] | "";
-    const char *rationale = score["rationale"] | "";
-    const int value = score["score"] | 0;
-    if (skillset[0] == '\0' || skill[0] == '\0' || rationale[0] == '\0' ||
-        value < 1 || value > 3) {
-      report_ = DeviceInterviewReport{};
-      postEvent(eventQueue, InterviewerEventType::ReviewUnavailable,
-                "The saved report contained an invalid score entry.");
-      return false;
-    }
-    DeviceInterviewScore &destination = report_.scores[report_.scoreCount++];
-    snprintf(destination.skillset, sizeof(destination.skillset), "%s",
-             skillset);
-    snprintf(destination.skill, sizeof(destination.skill), "%s", skill);
-    destination.score = static_cast<uint8_t>(value);
-    snprintf(destination.rationale, sizeof(destination.rationale), "%s",
-             rationale);
-  }
-  report_.ready = true;
-  snprintf(lastReportId_, sizeof(lastReportId_), "%s", storedReportId);
-  Serial.printf("Interviewer report: loaded %u scores from %u-byte R2 JSON\n",
-                report_.scoreCount,
-                static_cast<unsigned>(max(contentLength, 0)));
-  postEvent(eventQueue, InterviewerEventType::ReviewReady, report_.reportId);
-  return true;
 }
 
 bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
@@ -747,7 +570,25 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
       snprintf(event.phase, sizeof(event.phase), "%s",
                document["outcome"] | "");
       snprintf(event.text, sizeof(event.text), "%s", document["reportId"] | "");
-      snprintf(lastReportId_, sizeof(lastReportId_), "%.36s", event.text);
+      if (!validReportId(event.text) || report_.ready)
+        return;
+      JsonArrayConst scores = document["scoreSummary"].as<JsonArrayConst>();
+      if (!scores.size() || scores.size() > kMaximumInterviewScores)
+        return;
+      report_.scoreCount = 0;
+      for (JsonObjectConst item : scores) {
+        const int value = item["score"] | 0;
+        if (value < 1 || value > 3)
+          return;
+        DeviceInterviewScore &score = report_.scores[report_.scoreCount++];
+        score.score = static_cast<uint8_t>(value);
+        snprintf(score.skillset, sizeof(score.skillset), "%s", item["skillset"] | "");
+        snprintf(score.skill, sizeof(score.skill), "%s", item["skill"] | "");
+      }
+      snprintf(report_.domain, sizeof(report_.domain), "%s", document["domain"] | "");
+      snprintf(report_.reportId, sizeof(report_.reportId), "%.36s", event.text);
+      snprintf(report_.outcome, sizeof(report_.outcome), "%s", event.phase);
+      report_.ready = true;
       xQueueSend(eventQueue, &event, pdMS_TO_TICKS(20));
     } else if (strcmp(type, "error") == 0) {
       const char *message = document["message"] | "Cloudflare voice error.";

@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { authorize } from "./auth";
+import { authorize, authorizedSession } from "./auth";
 
 export async function principal(headers: Headers) {
   try {
@@ -27,4 +27,14 @@ export function denied(status: number) {
 
 export function isDenied(value: string | number): value is number {
   return Number.isInteger(value);
+}
+
+export async function socketSession(headers: Headers) {
+  try {
+    const { env } = await getCloudflareContext({ async: true });
+
+    return await authorizedSession(env, headers);
+  } catch {
+    return 503;
+  }
 }

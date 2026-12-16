@@ -1,8 +1,9 @@
 import type * as Access from "@/lib/access";
-import { principal } from "@/lib/access";
+import { principal, socketSession } from "@/lib/access";
 
 vi.mock("@/lib/access", async (importOriginal) => ({
   ...(await importOriginal<typeof Access>()),
+  socketSession: vi.fn(() => Promise.resolve({ sub: "operator", sid: "local-session" })),
   principal: vi.fn(() => Promise.resolve("operator")),
 }));
 
@@ -65,7 +66,8 @@ describe("session token route", () => {
       .parse(await response.json());
 
     expect(payload.room).toMatch(/^web-[0-9a-f]{32}$/u);
-    expect(payload.expiresAt).toBeGreaterThan(Date.now() + 7_100_000);
+    expect(payload.expiresAt).toBeGreaterThan(Date.now() + 50_000);
+    expect(payload.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
     await expect(verifyAccessToken(payload.token, SECRET, "connect")).resolves.toMatchObject({
       sub: payload.room,
     });
@@ -384,7 +386,8 @@ describe("private report proxy", () => {
 it.each([401, 403, 503] as const)(
   "blocks room creation and private reads before storage (%i)",
   async (status) => {
-    vi.mocked(principal).mockResolvedValueOnce(status).mockResolvedValueOnce(status);
+    vi.mocked(principal).mockResolvedValueOnce(status);
+    vi.mocked(socketSession).mockResolvedValueOnce(status);
     expect(
       (
         await createSession(
@@ -425,7 +428,8 @@ it("rejects both room cookies after switching allowed accounts", async () => {
     .join("; ");
 
   const { room } = z.object({ room: z.string() }).parse(await start.json());
-  vi.mocked(principal).mockResolvedValueOnce("other").mockResolvedValueOnce("other");
+  vi.mocked(principal).mockResolvedValueOnce("other");
+  vi.mocked(socketSession).mockResolvedValueOnce({ sub: "other", sid: "other-session" });
   expect(
     (
       await createSession(

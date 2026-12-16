@@ -81,7 +81,7 @@ export function ReportsDisabled() {
         <h1>Report library is disabled</h1>
         <p>
           This deployment keeps completed interview reports private by default. Only a separately
-          members-only archive can be enabled by its operator.
+          operator-only archive can be enabled by its operator.
         </p>
         <div className="report-gate-actions">
           <Link className="report-gate-link" href="/">

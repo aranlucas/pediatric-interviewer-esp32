@@ -188,11 +188,14 @@ describe("Worker edge contract", () => {
 
     const url = `https://worker.example/agents/pediatric-interviewer/${WEB_ROOM}?token=${connectToken}`;
 
+    const live = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const env = { ...testEnv(), AUTH_SERVICE: { fetch: live } };
+
     const allowed = await worker.fetch(
       new Request(url, {
         headers: { Origin: "https://oral.example", Upgrade: "websocket" },
       }),
-      testEnv(),
+      env,
     );
 
     const denied = await worker.fetch(
@@ -203,19 +206,36 @@ describe("Worker edge contract", () => {
     );
 
     expect(allowed.status).toBe(204);
+    live.mockResolvedValue(new Response(null, { status: 401 }));
+    expect(
+      (
+        await worker.fetch(
+          new Request(url, { headers: { Origin: "https://oral.example", Upgrade: "websocket" } }),
+          env,
+        )
+      ).status,
+    ).toBe(401);
     expect(denied.status).toBe(403);
   });
 });
 
-it("limits device credentials to hardware reports and rejects HTTP recovery", async () => {
+it("rejects device credentials for every report and HTTP recovery", async () => {
   const headers = { "X-Device-Token": DEVICE_TOKEN, "X-Durable-Object-Id": "a".repeat(64) };
 
-  const request = new Request(`https://worker.example/interviewer/reports/${REPORT_ID}.md`, {
-    headers,
-  });
+  await Promise.all(
+    [".json", ".md", "-cheatsheet.md"].map(async (suffix) => {
+      const request = new Request(
+        `https://worker.example/interviewer/reports/${REPORT_ID}${suffix}`,
+        { headers },
+      );
 
-  expect((await worker.fetch(request, testEnv(r2Object()))).status).toBe(401);
-  expect((await worker.fetch(request, testEnv(r2Object("esp32")))).status).toBe(200);
+      const get = vi.fn().mockResolvedValue(r2Object("esp32"));
+      const env = { ...testEnv(), INTERVIEW_REPORTS: { get } };
+      expect((await worker.fetch(request, env)).status).toBe(401);
+      expect(get).not.toHaveBeenCalled();
+    }),
+  );
+
   expect(
     (
       await worker.fetch(
@@ -265,4 +285,38 @@ it("does not accept a signed browser download cookie at the Worker", async () =>
 
   expect((await worker.fetch(request, env)).status).toBe(401);
   expect(get).not.toHaveBeenCalled();
+});
+
+const peer = () => Object.assign(new EventTarget(), { send: vi.fn(), close: vi.fn() });
+
+it("closes every live relay on revocation and stops forwarding commands and completion frames", async () => {
+  const { relaySession } = await import("@/socket-session");
+  vi.useFakeTimers();
+
+  try {
+    const a = peer();
+    const b = peer();
+    const c = peer();
+    const d = peer();
+
+    const active = vi.fn().mockResolvedValue(true);
+    relaySession(a, b, active);
+    relaySession(c, d, active);
+    await vi.advanceTimersByTimeAsync(5000);
+    a.dispatchEvent(new MessageEvent("message", { data: "start_call" }));
+    expect(b.send).toHaveBeenCalledWith("start_call");
+    active.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    for (const socket of [a, b, c, d]) {
+      expect(socket.close).toHaveBeenCalledOnce();
+    }
+
+    a.dispatchEvent(new MessageEvent("message", { data: "recover_report" }));
+    d.dispatchEvent(new MessageEvent("message", { data: "interview_report" }));
+    expect(b.send).toHaveBeenCalledOnce();
+    expect(c.send).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

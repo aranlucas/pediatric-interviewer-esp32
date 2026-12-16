@@ -57,6 +57,10 @@ export class PediatricInterviewer extends Agent<Env & InterviewerEnv, PediatricI
   onRequest(request: Request) {
     return this.core.onRequest(request);
   }
+  // Device sockets must never receive the SDK state snapshot or broadcasts.
+  shouldSendProtocolMessages() {
+    return this.name.startsWith("web-");
+  }
   onConnect(connection: Connection) {
     return this.core.onConnect(connection);
   }

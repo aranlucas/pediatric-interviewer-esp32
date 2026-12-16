@@ -51,7 +51,7 @@ Web tokens use HMAC-SHA256 over the base64url JSON payload:
 <base64url-json>.<base64url-signature>
 ```
 
-The web service issues two-hour connection tokens. A separate Secure, HttpOnly
+A connect ticket includes a signed local session ID (sid) and expires in 60 seconds. AUTH_SERVICE calls the web Worker at upgrade and every five seconds thereafter to verify the session and current allowlist. A failed check closes both sockets. A separate Secure, HttpOnly
 download cookie binds the room to the signed-in subject. Only after checking
 both does the web service sign a 30-second proxy credential. The interviewer
 rejects browser download cookies and legacy report tokens. See the
@@ -73,8 +73,7 @@ cheatsheet failure does not discard the main review.
 
 `GET /health` and `/interviewer/health` are public capability checks. Private
 artifacts are served from `/interviewer/reports/<report-id>.json`, `.md`, or
-`<report-id>-cheatsheet.md`. Firmware HTTP access is limited to artifacts with device room metadata and requires
-`X-Device-Token`; query-string device tokens work only for WebSocket upgrades.
+`<report-id>-cheatsheet.md`. Device credentials work only for WebSocket upgrades. At completion the initiating socket receives a single score summary and outcome in its own room. No report content or score replay is available on reconnect. Reflash devices with the matching firmware for on-screen scores.
 Signed `Authorization: Bearer <report-token>` access requires the R2 object's
 `sessionId` metadata to match the token subject. Invalid, expired, missing and
 wrong-session signed credentials return the same unauthorized result.
@@ -124,8 +123,7 @@ The simulator uses `say` and `afconvert`. It reads URL/token from the ignored
 firmware `interviewer_config.h` without printing them, or accepts both
 `INTERVIEWER_WS_URL` and `DEVICE_TOKEN` as environment overrides. Consult
 `pnpm simulate:interview --help` for individual timing/noise options.
-Full six-answer runs and partial runs with `--wait-report` fetch private R2
-JSON and check the saved exchanges. The suite adds pause, explicit-commit and
+Full six-answer runs and partial runs with `--wait-report` check scores delivered over the initiating socket. The suite adds pause, explicit-commit and
 noise checks, writing ignored `simulation-report.json`.
 
 `smoke:web` is also a live-service test. It checks server-created rooms,

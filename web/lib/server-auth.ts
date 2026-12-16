@@ -3,6 +3,7 @@ import { z } from "zod";
 export type AccessTokenScope = "connect" | "download" | "recover" | "operator" | "owner" | "proxy";
 
 export type AccessTokenPayload = {
+  sid?: string;
   owner?: string;
   v: 1;
   sub: string;
@@ -15,6 +16,7 @@ export const REPORT_TOKEN_COOKIE = "__Host-angry-cat-report";
 export const SESSION_OWNER_COOKIE_PREFIX = "__Host-angry-cat-owner-";
 
 const accessTokenSchema = z.looseObject({
+  sid: z.string().optional(),
   owner: z.string().optional(),
   v: z.literal(1),
   sub: z.string().min(1),

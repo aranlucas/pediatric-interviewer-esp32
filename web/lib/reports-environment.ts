@@ -38,3 +38,9 @@ type LibraryOptions = { REPORT_LIBRARY_ENABLED?: string };
 export function reportLibraryEnabled(env: LibraryOptions): boolean {
   return env.REPORT_LIBRARY_ENABLED?.trim().toLowerCase() === "true";
 }
+
+type Operators = { OPERATOR_SUBS?: string };
+
+export function isOperator(env: Operators | null, user: string) {
+  return env?.OPERATOR_SUBS?.split(",").some((sub) => sub.trim() === user) === true;
+}

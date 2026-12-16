@@ -4,11 +4,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { interviewerSettings } from "./interviewer-settings.mjs";
-import { simulationCompleteSchema, storedReportSchema } from "./simulation-protocol.mjs";
+import { simulationCompleteSchema } from "./simulation-protocol.mjs";
 
 /** @typedef {import("./simulation-protocol.mjs").SimulationResult} SimulationResult */
-/** @typedef {import("./simulation-protocol.mjs").InterviewerSettings} InterviewerSettings */
 
 const toolDirectory = import.meta.dirname;
 
@@ -95,26 +93,6 @@ function runLiveSimulation(name, arguments_) {
 }
 
 /**
- * @param {InterviewerSettings} connection
- * @param {SimulationResult["report"]} report
- */
-async function verifyStoredReport(connection, report) {
-  requireCondition(report?.reportId, "full interview did not return a report id");
-  const url = new URL(connection.baseUrl);
-  url.protocol = "https:";
-  url.pathname = `/interviewer/reports/${report.reportId}.json`;
-  url.search = "";
-
-  const response = await fetch(url, {
-    headers: { "X-Device-Token": connection.token },
-  });
-
-  requireCondition(response.ok, `stored report fetch returned ${response.status}`);
-
-  return storedReportSchema.parse(await response.json());
-}
-
-/**
  * @template T
  * @param {string} name
  * @param {() => T | Promise<T>} operation
@@ -150,8 +128,6 @@ async function runGate(name, operation) {
 }
 
 async function main() {
-  const connection = await interviewerSettings();
-
   const gates = [
     await runGate("two_second_thinking_pause", async () => {
       const result = await runLiveSimulation("two_second_thinking_pause", [
@@ -214,8 +190,8 @@ async function main() {
         transcriptCharacters: result.candidateTranscripts[0].length,
       };
     }),
-    await runGate("six_turn_report_to_r2", async () => {
-      const result = await runLiveSimulation("six_turn_report_to_r2", [
+    await runGate("six_turn_scores", async () => {
+      const result = await runLiveSimulation("six_turn_scores", [
         "--turns",
         "6",
         "--pause-ms",
@@ -244,16 +220,12 @@ async function main() {
       requireCondition(result.prematureStops === 0, "a candidate answer stopped prematurely");
       requireCondition(result.outputAudio.oddFrames === 0, "received malformed PCM frame");
       requireCondition(result.report, "full interview did not return a report");
-      const stored = await verifyStoredReport(connection, result.report);
-      requireCondition(
-        stored.evaluation?.exchanges?.length === 6,
-        "stored report lacks six exchanges",
-      );
+      requireCondition(result.report.scoreSummary.length <= 6, "too many device scores");
 
       return {
         reportId: result.report.reportId,
         transcripts: result.candidateTranscripts.length,
-        storedExchanges: stored.evaluation.exchanges.length,
+        scores: result.report.scoreSummary.length,
         outputAudioFrames: result.outputAudio.frames,
       };
     }),

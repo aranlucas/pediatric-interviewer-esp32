@@ -10,6 +10,7 @@ import {
 } from "@/components/report-library";
 import { listCompletedReports } from "@/lib/reports";
 import {
+  isOperator,
   reportLibraryEnabled,
   reportsEnvironment,
   reportsTimezone,
@@ -30,6 +31,10 @@ export default async function ReportsPage() {
   }
 
   const env = await reportsEnvironment();
+
+  if (!isOperator(env, user)) {
+    return <AccountButton status={403} />;
+  }
 
   if (!env?.INTERVIEW_REPORTS) {
     return <ReportsConfigurationError />;

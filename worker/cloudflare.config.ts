@@ -18,6 +18,7 @@ export default defineConfig({
       },
     },
     env: {
+      AUTH_SERVICE: bindings.worker({ worker: "angry-cat-oral-boards" }),
       DEVICE_TOKEN: bindings.secret(),
       GEMINI_API_KEY: bindings.secret(),
       WEB_TOKEN_SECRET: bindings.secret(),

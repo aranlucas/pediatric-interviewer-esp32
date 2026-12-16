@@ -1,4 +1,4 @@
-import { isDenied, principal, denied } from "./access";
+import { socketSession, denied } from "./access";
 import {
   type AccessTokenScope,
   createAccessToken,
@@ -12,10 +12,7 @@ import {
 
 import type { EnvironmentContext, ErrorResponse, SessionResponse } from "@/lib/route-types";
 
-// The SDK reuses this room-scoped handshake credential across transient
-// socket retries so its exponential backoff remains intact. Terminal auth
-// failures are recovered explicitly by the UI with a newly minted token.
-const CONNECT_TOKEN_TTL_SECONDS = 2 * 60 * 60;
+const CONNECT_TOKEN_TTL_SECONDS = 60;
 
 const REPORT_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
@@ -56,11 +53,13 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
       return json({ error: "invalid_room" }, 400);
     }
 
-    const user = await principal(request.headers);
+    const session = await socketSession(request.headers);
 
-    if (isDenied(user)) {
-      return denied(user);
+    if (!(session instanceof Object)) {
+      return denied(session);
     }
+
+    const user = session.sub;
 
     let env: SessionEnv;
 
@@ -120,6 +119,7 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
     const signToken = (scope: AccessTokenScope, ttl: number) =>
       createAccessToken(secret, {
         v: 1,
+        sid: scope === "connect" ? session.sid : undefined,
         owner: scope === "connect" ? undefined : user,
         sub: room,
         exp: now + ttl,

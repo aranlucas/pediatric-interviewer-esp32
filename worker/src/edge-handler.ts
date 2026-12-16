@@ -1,3 +1,4 @@
+import { guardSocket, sessionActive, type SessionService } from "./socket-session";
 import { reportObjectKeys } from "./report-artifacts";
 import { Hono } from "hono";
 
@@ -5,6 +6,7 @@ import { interviewerLobbyKind, isAllowedWebOrigin, verifyWebToken } from "./web-
 import { workerLog } from "./log";
 
 export interface WorkerEnv {
+  AUTH_SERVICE?: SessionService;
   DEVICE_TOKEN: string;
   WEB_TOKEN_SECRET: string;
   WEB_ORIGINS: string;
@@ -181,17 +183,7 @@ async function authorizedReport(
     return { object };
   }
 
-  // Device report access intentionally accepts only the header. Query-string
-  // device tokens are never considered on HTTP report/recovery routes.
-  if (!(await verifyDeviceToken(requestDeviceHeaderToken(request), env.DEVICE_TOKEN))) {
-    return null;
-  }
-
-  const object = await env.INTERVIEW_REPORTS.get(key);
-
-  return interviewerLobbyKind(object?.customMetadata?.sessionId ?? "") === "device"
-    ? { object }
-    : null;
+  return null;
 }
 
 function healthResponse(): Response {
@@ -289,6 +281,8 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
     const request = context.req.raw;
     const env = context.env;
 
+    let revalidate: (() => Promise<boolean>) | undefined;
+
     const routed = await routeAgentRequest(request, env, {
       // The routing hook promises a response even when validation is synchronous.
       // oxlint-disable-next-line eslint/require-await -- preserve the asynchronous router contract
@@ -335,7 +329,15 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
             },
           );
 
-          if (!claims) {
+          const ticket = requestQueryToken(upgradeRequest);
+
+          if (!claims || !ticket) {
+            return unauthorizedResponse();
+          }
+
+          revalidate = () => sessionActive(env.AUTH_SERVICE, ticket);
+
+          if (!(await revalidate())) {
             return unauthorizedResponse();
           }
 
@@ -358,6 +360,10 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
         return undefined;
       },
     });
+
+    if (routed && revalidate) {
+      return guardSocket(routed, revalidate);
+    }
 
     return routed ?? errorResponse("not_found", 404);
   });

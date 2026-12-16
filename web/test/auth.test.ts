@@ -6,12 +6,24 @@ import { z } from "zod";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { authorize } from "@/lib/auth";
 
-const origin = "https://example.test";
+const origin = "https://angry-cat-oral-boards.aranlucas.workers.dev";
+
+it.each([origin, "https://angry-cat-oral-boards-dev.aranlucas.workers.dev"])(
+  "registers a non-loopback HTTPS redirect for %s",
+  (base) => {
+    const url = new URL("/api/auth/callback/sidequest", base);
+    expect(url.protocol).toBe("https:");
+    expect(url.hostname).not.toMatch(/(^|\.)localhost$|^127\.|^\[::1\]$/u);
+  },
+);
+
 const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 const callback = origin + "/api/auth/callback/sidequest";
 
 const config = {
   AUTH_DB: new DatabaseSync(":memory:"),
+  WEB_TOKEN_SECRET: crypto.randomUUID(),
+  SESSION_RATE_LIMITER: { limit: () => Promise.resolve({ success: true }) },
   BETTER_AUTH_URL: origin,
   BETTER_AUTH_CLIENT_ID: "interviewer",
   BETTER_AUTH_CLIENT_SECRET: "fixture",
@@ -36,14 +48,15 @@ async function login(fault = "") {
   const keys = await generateKeyPair(alg);
   let nonce = "";
   let profileRequested = false;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    const url = input instanceof Request ? input.url : String(input);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const url = req.url;
 
     if (url === issuer + "/.well-known/openid-configuration") {
       return Response.json({
         issuer: fault === "discovery" ? "https://wrong.test" : issuer,
         authorization_endpoint: issuer + "/authorize",
-        userinfo_endpoint: issuer + "/userinfo",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/jwks",
         id_token_signing_alg_values_supported: [alg],
@@ -54,11 +67,15 @@ async function login(fault = "") {
       return Response.json({ keys: [await exportJWK(keys.publicKey)] });
     }
 
-    if (url === issuer + "/userinfo") {
+    if (url === issuer + "/oauth2/userinfo") {
       profileRequested = true;
 
+      if (req.headers.get("authorization") !== "Bearer fixture") {
+        return new Response(null, { status: 401 });
+      }
+
       return Response.json({
-        sub: "operator",
+        sub: fault === "mismatch" ? "stranger" : "operator",
         email: "fixture@example.test",
         name: "Operator",
         email_verified: true,
@@ -69,11 +86,18 @@ async function login(fault = "") {
       throw new Error("Unexpected endpoint");
     }
 
+    const body = new URLSearchParams(await req.text());
+
+    if (
+      req.headers.get("authorization") !== "Basic " + btoa("interviewer:fixture") ||
+      body.has("client_secret") ||
+      body.get("redirect_uri") !== callback
+    ) {
+      return Response.json({ error: "invalid_client" }, { status: 401 });
+    }
+
     const idToken = await new SignJWT({
       nonce: fault === "nonce" ? "incorrect" : nonce,
-      email: "fixture@example.test",
-      name: "Operator",
-      email_verified: true,
     })
       .setProtectedHeader({ alg })
       .setSubject(fault === "sub" ? "stranger" : "operator")
@@ -116,12 +140,12 @@ async function login(fault = "") {
     }),
   );
 
-  expect(profileRequested).toBe(false);
+  expect(profileRequested).toBe(!fault || fault === "mismatch");
 
   return cookies(response);
 }
 
-config.AUTH_DB.exec(readFileSync("migrations/0001_auth.sql", "utf8"));
+config.AUTH_DB.exec(readFileSync(new URL("../migrations/0001_auth.sql", import.meta.url), "utf8"));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -136,6 +160,7 @@ it.each([
   "scope",
   "nonce",
   "missing",
+  "mismatch",
   "ES256",
   "RS384",
   "sub",
@@ -173,4 +198,56 @@ it("invalidates the local session without an upstream logout", async () => {
 
   expect(response.ok).toBe(true);
   expect(await authorize(config, headers)).toBe(401);
+});
+
+it.each(["logout", "removal"])("revokes every tab and prevents reuse after %s", async (reason) => {
+  const { POST: check } = await import("@/app/api/socket-check/route");
+  const { POST: issue } = await import("@/app/api/session/route");
+
+  const headers = new Headers({
+    cookie: await login(),
+    origin,
+    "content-type": "application/json",
+  });
+
+  const start = () => issue(new Request(origin + "/api/session", { method: "POST", headers }));
+  const tabs = await Promise.all([start(), start()]);
+
+  const tickets = await Promise.all(
+    tabs.map(
+      async (response) => z.object({ token: z.string() }).parse(await response.json()).token,
+    ),
+  );
+
+  const statuses = () =>
+    Promise.all(
+      tickets.map(
+        async (token) =>
+          (
+            await check(
+              new Request(origin + "/api/socket-check", {
+                method: "POST",
+                headers: { "X-Interview-Ticket": token },
+              }),
+            )
+          ).status,
+      ),
+    );
+
+  expect(await statuses()).toEqual([204, 204]);
+
+  try {
+    if (reason === "logout") {
+      await POST(
+        new Request(origin + "/api/auth/sign-out", { method: "POST", headers, body: "{}" }),
+      );
+    } else {
+      config.INTERVIEWER_SUBS = "other";
+    }
+
+    expect(await statuses()).toEqual([401, 401]);
+    expect((await start()).status).toBe(reason === "logout" ? 401 : 403);
+  } finally {
+    config.INTERVIEWER_SUBS = "other, operator";
+  }
 });

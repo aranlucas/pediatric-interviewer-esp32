@@ -1139,3 +1139,52 @@ describe("PediatricInterviewer lifecycle ownership", () => {
     }
   });
 });
+
+it("delivers only scores once to the initiating device and never on resync", async () => {
+  const opening = Promise.withResolvers<string>();
+
+  const runtime = testInterviewer(
+    { generateOpeningCase: () => opening.promise },
+    { getName: () => "esp32-01234567" },
+  );
+
+  const sent: string[] = [];
+  const starter = connection("device", sent);
+  runtime.onConnect(starter);
+
+  const pendingStart = runtime.onMessage(
+    starter,
+    JSON.stringify({ type: "start_call", topic_id: "behavior_guidance" }),
+  );
+
+  runtime.state = {
+    ...runtime.state,
+    phase: "complete",
+    reportId: "synthetic",
+    evaluation: {
+      outcome: "pass",
+      examinerSummary: "private",
+      exchanges: [],
+      scoreSummary: [{ skill: "remember", skillset: "example", score: 3, rationale: "private" }],
+    },
+  };
+  runtime.notifyCompletedReport(starter);
+  runtime.notifyCompletedReport(starter);
+  const completions = decodeFrames(sent).filter((frame) => frame.type === "interview_report");
+  expect(completions).toEqual([
+    {
+      type: "interview_report",
+      domain: buildInterviewTopic(["behavior_guidance"]).label,
+      reportId: "synthetic",
+      outcome: "pass",
+      scoreSummary: [{ skill: "remember", skillset: "example", score: 3 }],
+    },
+  ]);
+  const other: string[] = [];
+  runtime.onConnect(connection("replacement", other));
+  expect(other.join("")).not.toContain("synthetic");
+  expect(other.join("")).not.toContain("scoreSummary");
+  runtime.liveGeneration++;
+  opening.resolve("synthetic");
+  await pendingStart;
+});

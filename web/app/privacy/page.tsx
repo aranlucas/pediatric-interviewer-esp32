@@ -65,7 +65,7 @@ export default function PrivacyPage() {
           <h2>Reports and sharing</h2>
           <p>
             Completed reports are stored in the deployment&apos;s private Cloudflare R2 bucket by
-            default. The members-only report library is disabled by default and reads from a
+            default. The operator-only report library is disabled by default and reads from a
             separate curated collection when an operator explicitly enables it. A report should be
             redacted and reviewed before an operator copies it into that collection.
           </p>
