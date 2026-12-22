@@ -23,14 +23,18 @@ import { openingPresentationForDisplay, questionForDisplay } from "./interview-d
 import { parseInterviewerDeviceMessage, type DeviceStatus } from "./interviewer-protocol";
 import {
   EVALUATION_MODEL,
+  MAX_CASE_INFORMATION_PER_EXCHANGE,
   MAX_FOLLOW_UPS_PER_EXCHANGE,
+  type CaseInformation,
   type InterviewEvaluation,
   type InterviewExchange,
   type InterviewFollowUp,
   type ReportStore,
+  type StoredInterviewReport,
 } from "./interview-report";
 import {
   cloneInterviewExchanges,
+  type addInterviewCheatsheet,
   type finalizeInterviewReport,
   type InterviewFinalizationSnapshot,
   type InterviewRetry,
@@ -90,6 +94,9 @@ export const PROVIDER_RESPONSE_TIMEOUT_MS = 45_000;
 export const GEMINI_CONNECT_TIMEOUT_MS = 15_000;
 
 export const CANDIDATE_TURN_TIMEOUT_MS = 90_000;
+
+/** How long ending waits for an answer that was submitted just before it. */
+export const END_SETTLE_TIMEOUT_MS = 10_000;
 
 const MAX_REPLAYABLE_CANDIDATE_AUDIO_BYTES = 4_320_000;
 
@@ -195,12 +202,19 @@ export type PediatricInterviewerState = {
   /** The already-presented case is public interview content, not hidden rubric data. */
   casePresentation?: string;
   currentQuestion: string;
-  /** Partial scored exchange retained across a Durable Object restart. */
+  /**
+   * The current exchange, retained across a Durable Object restart. `answer` is
+   * empty until the candidate has answered the primary question.
+   */
   pendingExchange?: {
     question: string;
     answer: string;
     followUps: InterviewFollowUp[];
+    /** The examiner's whole unanswered turn, including any new finding in it. */
     activeQuestion: string;
+    caseInformation?: CaseInformation[];
+    /** An unfinished answer the examiner told the candidate to continue. */
+    partialAnswer?: string;
   };
   exchanges: InterviewExchange[];
   reportId: string;
@@ -264,6 +278,7 @@ export interface InterviewServices {
   synthesizeOpeningSpeech: typeof synthesizeOpeningSpeech;
   synthesizeCloudflareSpeech: typeof synthesizeCloudflareSpeech;
   finalizeInterviewReport: typeof finalizeInterviewReport;
+  addInterviewCheatsheet: typeof addInterviewCheatsheet;
 }
 
 export function initialInterviewState(): PediatricInterviewerState {
@@ -284,6 +299,24 @@ export function initialInterviewState(): PediatricInterviewerState {
 }
 
 /** Internal lifecycle engine. Platform ownership remains in the Durable Object adapter. */
+/**
+ * The examiner's two fixed redirections. An unfinished answer is part of the one
+ * that follows it; unrelated speech is not an answer at all.
+ */
+function redirectionKind(examinerSpeech: string): "unfinished" | "unrelated" | undefined {
+  if (/^take your time\s*[—-]?\s*please continue[.!]?$/i.test(examinerSpeech)) {
+    return "unfinished";
+  }
+
+  return /^please answer the clinical question[.!]?$/i.test(examinerSpeech)
+    ? "unrelated"
+    : undefined;
+}
+
+type ObservedTurn = { answer: string; disposition: TurnDisposition; examinerSpeech: string };
+
+type DeferredEnd = { connection: InterviewConnection; timer: ReturnType<typeof setTimeout> };
+
 export class InterviewerCore {
   constructor(
     readonly host: InterviewHost,
@@ -355,10 +388,14 @@ export class InterviewerCore {
   providerResponseTimer?: ReturnType<typeof setTimeout>;
   candidateTurnTimer?: ReturnType<typeof setTimeout>;
   pendingProviderTurn?: PendingProviderTurn;
+  /** What a dropped connection had already heard, by the ID of the turn it interrupted. */
+  observedTurns = new Map<number, ObservedTurn>();
   turnFinalizationGeneration?: number;
   deferredTransportFailure?: DeferredTransportFailure;
   liveGeneration = 0;
   turnDisposition: TurnDisposition = "advance_skillset";
+  /** Whether the provider chose `turnDisposition`, rather than it being the default. */
+  turnClassified = false;
   awaitingToolContinuation = false;
   openingStage: OpeningStage = "complete";
   openingAudioRetryCount = 0;
@@ -370,6 +407,10 @@ export class InterviewerCore {
   pendingQuestion = "";
   pendingAnswer = "";
   pendingFollowUps: InterviewFollowUp[] = [];
+  pendingCaseInformation: CaseInformation[] = [];
+  pendingPartialAnswer = "";
+  /** Set while an ended interview waits for its last submitted answer. */
+  deferredEnd?: DeferredEnd;
   /**
    * The question the candidate is answering right now: the primary question of
    * the exchange, or the latest probe. Tracked separately from
@@ -461,6 +502,8 @@ export class InterviewerCore {
         question: normalizeTranscript(followUp.question),
         answer: normalizeTranscript(followUp.answer),
       }));
+    this.pendingCaseInformation = (pending?.caseInformation ?? []).map((item) => ({ ...item }));
+    this.pendingPartialAnswer = normalizeTranscript(pending?.partialAnswer ?? "");
     this.activeQuestion =
       normalizeTranscript(pending?.activeQuestion ?? "") || this.state.currentQuestion;
     this.lastStatus = "thinking";
@@ -510,10 +553,25 @@ export class InterviewerCore {
       }))
       .filter((followUp) => followUp.answer.length > 0);
 
+    // An unfinished reply still belongs to the exchange it was continuing. A
+    // fragment with no completed answer before it is not worth grading alone.
+    const partial = normalizeTranscript(pending.partialAnswer ?? "");
+
+    if (partial && followUps.length < MAX_FOLLOW_UPS_PER_EXCHANGE) {
+      followUps.push({
+        question: normalizeTranscript(pending.activeQuestion ?? "") || "Follow-up question",
+        answer: partial,
+      });
+    }
+
     const exchange: InterviewExchange = { question, answer };
 
     if (followUps.length > 0) {
       exchange.followUps = followUps;
+    }
+
+    if (pending.caseInformation?.length) {
+      exchange.caseInformation = pending.caseInformation.map((item) => ({ ...item }));
     }
 
     return exchange;
@@ -759,6 +817,7 @@ export class InterviewerCore {
     this.clearProviderResponseTimer();
     this.clearCandidateTurnTimer();
     this.pendingProviderTurn = undefined;
+    this.observedTurns.clear();
   }
 
   nextProviderTurnId(): number {
@@ -798,6 +857,7 @@ export class InterviewerCore {
     return pending;
   }
 
+  /** Bound to the answer, not the client, so a reconnected client keeps the limit. */
   armCandidateTurnDeadline(
     pending: CandidateAudioTurn,
     connection: InterviewConnection,
@@ -810,30 +870,24 @@ export class InterviewerCore {
       if (
         this.pendingProviderTurn?.id !== pending.id ||
         generation !== this.liveGeneration ||
-        this.device?.id !== connection.id ||
         !this.candidateActivityStarted ||
         this.state.phase !== "interviewing"
       ) {
         return;
       }
 
-      if (
-        !this.safeGeminiSend(this.gemini, "candidate_turn_timeout", (session) => {
-          session.sendRealtimeInput({ activityEnd: {} });
-        })
-      ) {
+      const target = this.device ?? connection;
+
+      if (!this.submitCandidateAudio(target, "candidate_turn_timeout")) {
         return;
       }
 
-      this.candidateActivityStarted = false;
-      pending.committed = true;
-      this.sendJSON(connection, {
+      // Sent after the status, because clients clear their notice on a status.
+      this.sendJSON(target, {
         type: "turn_recovery",
         action: "auto_committed",
         message: "The 90-second answer limit was reached, so your answer was submitted.",
       });
-      this.sendStatus(connection, "thinking");
-      this.armProviderResponseDeadline(pending, generation);
     }, CANDIDATE_TURN_TIMEOUT_MS);
   }
 
@@ -1132,6 +1186,14 @@ export class InterviewerCore {
       return;
     }
 
+    // Once the candidate has ended, reconnecting is only worthwhile to replay an
+    // answer that has not been heard back yet. The settle timer still bounds it.
+    if (this.deferredEnd && !this.awaitingReplayableSpeech) {
+      this.settleDeferredEnd();
+
+      return;
+    }
+
     // Terminal content is persisted asynchronously after the provider callback
     // returns. Let that callback finish against the current generation before
     // invalidating its buffers; otherwise a GoAway/onclose immediately after
@@ -1291,13 +1353,18 @@ export class InterviewerCore {
         return;
       }
 
-      // Stopping the device is also a valid end-of-session boundary. Preserve
-      // any answers already persisted in the Durable Object and file an early
-      // report instead of silently discarding them with the Live connection.
-      if (this.state.phase === "interviewing" && this.hasSavedCandidateWork) {
-        this.updateInterview(connection, { phase: "evaluating" });
-        this.closeGeminiSession("device ended call");
-        await this.keepAliveWhile(() => this.finishInterview(connection));
+      if (this.deferredEnd) {
+        return;
+      }
+
+      if (this.answerAwaitingProvider) {
+        this.deferEnd(connection);
+
+        return;
+      }
+
+      if (this.state.phase === "interviewing") {
+        await this.endInterview(connection);
 
         return;
       }
@@ -1314,19 +1381,136 @@ export class InterviewerCore {
         return;
       }
 
-      this.closeGeminiSession("device ended call");
-      this.updateInterview(connection, {
-        phase: "idle",
-        openingStage: "complete",
-        casePresentation: "",
-        currentQuestion: "",
-      });
-      this.sendStatus(connection, "idle");
+      await this.endInterview(connection);
     } else if (parsed.type === "commit_turn") {
       this.commitAudioTurn(connection);
     } else if (parsed.type === "candidate_text") {
       this.forwardCandidateText(connection, parsed.text);
     }
+  }
+
+  /**
+   * Stopping the device is a valid end-of-session boundary. Preserve any answers
+   * already persisted and file an early report instead of discarding them.
+   */
+  async endInterview(connection: InterviewConnection): Promise<void> {
+    if (this.state.phase === "interviewing" && this.hasSavedCandidateWork) {
+      this.updateInterview(connection, { phase: "evaluating" });
+      this.closeGeminiSession("device ended call");
+      this.sendStatus(connection, "evaluating");
+      await this.keepAliveWhile(() => this.finishInterview(connection));
+
+      return;
+    }
+
+    this.closeGeminiSession("device ended call");
+    this.updateInterview(connection, {
+      phase: "idle",
+      openingStage: "complete",
+      casePresentation: "",
+      currentQuestion: "",
+      pendingExchange: undefined,
+    });
+    this.sendStatus(connection, "idle");
+  }
+
+  /** The candidate has submitted an answer that is not saved yet. */
+  get answerAwaitingProvider(): boolean {
+    const pending = this.pendingProviderTurn;
+
+    return (
+      this.state.phase === "interviewing" &&
+      (pending?.kind === "candidate_text" ||
+        (pending?.kind === "candidate_audio" && pending.committed))
+    );
+  }
+
+  /** A submitted spoken answer exists only as audio that can be sent again. */
+  get awaitingReplayableSpeech(): boolean {
+    const pending = this.pendingProviderTurn;
+
+    return (
+      pending?.kind === "candidate_audio" &&
+      pending.committed &&
+      pending.replayable &&
+      !this.inputTranscript
+    );
+  }
+
+  /**
+   * Ending while an answer is being considered would close the provider before
+   * its transcript arrives and lose the answer. Wait for the reply, but not for
+   * long: the candidate has asked to stop.
+   */
+  deferEnd(connection: InterviewConnection): void {
+    this.sendJSON(connection, { type: "playback_interrupt" });
+    this.sendStatus(connection, "evaluating");
+    this.deferredEnd = {
+      connection,
+      timer: setTimeout(() => this.settleDeferredEnd(), END_SETTLE_TIMEOUT_MS),
+    };
+
+    // While reconnecting, a typed answer is already complete.
+    if (!this.gemini && !this.awaitingReplayableSpeech) {
+      this.settleDeferredEnd();
+    }
+  }
+
+  clearDeferredEnd(): void {
+    clearTimeout(this.deferredEnd?.timer);
+    this.deferredEnd = undefined;
+  }
+
+  settleDeferredEnd(): void {
+    const deferred = this.deferredEnd;
+
+    if (!deferred) {
+      return;
+    }
+
+    this.clearDeferredEnd();
+    this.saveSubmittedAnswer();
+    this.runProtected(
+      () => this.endInterview(this.device ?? deferred.connection),
+      "deferred_end_failed",
+    );
+  }
+
+  /** Files an answer whose turn will not finish normally, by the same rules. */
+  saveSubmittedAnswer(): void {
+    const { answer, disposition, examinerSpeech } = this.observeSubmittedTurn();
+
+    if (!answer || disposition === "provide_case_information") {
+      return;
+    }
+
+    const redirection = redirectionKind(examinerSpeech);
+
+    if (redirection === "unfinished") {
+      this.keepUnfinishedAnswer(answer);
+    } else if (!redirection) {
+      this.recordAnswerToActiveQuestion(answer);
+    }
+  }
+
+  /**
+   * Everything known about the submitted answer, including what was heard before
+   * a disconnect cleared the live buffers. A replay repeats the same answer, so
+   * the more complete of the two transcripts is used and they are never joined.
+   */
+  observeSubmittedTurn(): ObservedTurn {
+    const pending = this.pendingProviderTurn;
+    const before = this.observedTurns.get(pending?.id ?? 0);
+    const typed = pending?.kind === "candidate_text" ? pending.text : "";
+    const heard = normalizeTranscript(this.inputTranscript || typed);
+    const examinerSpeech = normalizeTranscript(this.outputTranscript);
+    const answered = Boolean(examinerSpeech) || this.turnClassified;
+
+    return {
+      answer: before && before.answer.length > heard.length ? before.answer : heard,
+      disposition: before && !answered ? before.disposition : this.turnDisposition,
+      examinerSpeech: before && !answered ? before.examinerSpeech : examinerSpeech,
+    };
   }
 
   onClose(connection: InterviewConnection): void {
@@ -1347,6 +1531,11 @@ export class InterviewerCore {
   }
 
   sendStatus(connection: InterviewConnection, status: DeviceStatus): void {
+    // The client already shows that its interview is ending.
+    if (this.deferredEnd) {
+      return;
+    }
+
     if (this.sendJSON(connection, { type: "status", status })) {
       this.lastStatus = status;
     }
@@ -1576,6 +1765,11 @@ export class InterviewerCore {
 
   invalidateGeminiForReconnect(reason: string): void {
     const session = this.gemini;
+
+    if (this.pendingProviderTurn && this.answerAwaitingProvider) {
+      this.observedTurns.set(this.pendingProviderTurn.id, this.observeSubmittedTurn());
+    }
+
     this.gemini = undefined;
     ++this.liveGeneration;
     this.resetLiveBuffers();
@@ -1757,6 +1951,11 @@ export class InterviewerCore {
   finalizeAfterLiveFailure(connection: InterviewConnection | undefined, reason: string): void {
     this.cancelReconnectTask();
     const target = this.device ?? connection ?? this.detachedConnection("live-failure");
+
+    if (this.answerAwaitingProvider) {
+      this.saveSubmittedAnswer();
+    }
+
     this.closeGeminiSession(reason, true);
 
     if (this.state.phase === "interviewing" && this.hasSavedCandidateWork) {
@@ -1996,6 +2195,8 @@ export class InterviewerCore {
     this.pendingQuestion = "";
     this.pendingAnswer = "";
     this.pendingFollowUps = [];
+    this.pendingCaseInformation = [];
+    this.pendingPartialAnswer = "";
     this.activeQuestion = "";
   }
 
@@ -2006,6 +2207,7 @@ export class InterviewerCore {
     this.candidateActivityStarted = false;
     this.responseCompletionHandled = false;
     this.turnDisposition = "advance_skillset";
+    this.turnClassified = false;
     this.awaitingToolContinuation = false;
     this.resetOutputAudio();
   }
@@ -2016,6 +2218,7 @@ export class InterviewerCore {
     interviewGeneration = this.currentInterviewGeneration(),
   ): void {
     this.cancelReconnectTask();
+    this.clearDeferredEnd();
     this.clearPendingProviderTurn();
     this.turnFinalizationGeneration = undefined;
     this.deferredTransportFailure = undefined;
@@ -2194,20 +2397,39 @@ export class InterviewerCore {
   }
 
   commitAudioTurn(connection: InterviewConnection): void {
-    if (this.device?.id !== connection.id || !this.gemini || !this.candidateActivityStarted) {
+    if (this.device?.id !== connection.id) {
       return;
     }
 
+    if (!this.gemini || !this.candidateActivityStarted) {
+      // The answer was already submitted or discarded, for example while the
+      // client was reconnecting. Tell it where the interview is now.
+      this.sendStatus(connection, this.statusForState());
+
+      return;
+    }
+
+    this.submitCandidateAudio(connection, "activity_end");
+  }
+
+  /** A new answer needs a new classification and its own completion signal. */
+  expectCandidateResponse(): void {
     this.responseCompletionHandled = false;
     this.turnDisposition = "advance_skillset";
+    this.turnClassified = false;
     this.awaitingToolContinuation = false;
+  }
+
+  /** Closes the open microphone turn, whether the candidate or the clock ended it. */
+  submitCandidateAudio(connection: InterviewConnection, operation: string): boolean {
+    this.expectCandidateResponse();
 
     if (
-      !this.safeGeminiSend(this.gemini, "activity_end", (session) => {
+      !this.safeGeminiSend(this.gemini, operation, (session) => {
         session.sendRealtimeInput({ activityEnd: {} });
       })
     ) {
-      return;
+      return false;
     }
 
     this.clearCandidateTurnTimer();
@@ -2219,7 +2441,11 @@ export class InterviewerCore {
       this.armProviderResponseDeadline(pending);
     }
 
+    // Close the input window even if the client is not there to be told.
+    this.lastStatus = "thinking";
     this.sendStatus(connection, "thinking");
+
+    return true;
   }
 
   forwardCandidateText(connection: InterviewConnection, text: string): void {
@@ -2253,9 +2479,7 @@ export class InterviewerCore {
     // Close the input window before anything can be sent back, so a second
     // typed answer cannot slip in ahead of the `thinking` status below.
     this.lastStatus = "thinking";
-    this.responseCompletionHandled = false;
-    this.turnDisposition = "advance_skillset";
-    this.awaitingToolContinuation = false;
+    this.expectCandidateResponse();
     this.inputTranscript = text;
     const replacesAudioTurn = this.candidateActivityStarted;
     this.candidateActivityStarted = false;
@@ -2346,6 +2570,7 @@ export class InterviewerCore {
               this.pendingFollowUps.length >= MAX_FOLLOW_UPS_PER_EXCHANGE - 1;
 
             this.turnDisposition = probeCapReached ? "advance_skillset" : disposition;
+            this.turnClassified = true;
 
             if (probeCapReached) {
               this.log("info", "probe_limit_reached", {
@@ -2470,6 +2695,15 @@ export class InterviewerCore {
       return;
     }
 
+    if (this.deferredEnd) {
+      // The rest of the answer's transcript can follow `generationComplete`.
+      if (shouldEndTurn(content)) {
+        this.settleDeferredEnd();
+      }
+
+      return;
+    }
+
     if (responseComplete && this.interruptedGeneration) {
       this.interruptedGeneration = false;
       this.clearPendingProviderTurn();
@@ -2489,6 +2723,12 @@ export class InterviewerCore {
     this.responseCompletionHandled = true;
     const completedProviderTurn = this.pendingProviderTurn;
     const durableProgressBeforeFinalization = this.durableTurnProgressFingerprint();
+
+    if (this.answerAwaitingProvider) {
+      // A replay can be transcribed less completely than the original was.
+      this.inputTranscript = this.observeSubmittedTurn().answer;
+    }
+
     this.clearPendingProviderTurn();
     const audioDrained = this.flushOutputAudio(connection);
     this.turnFinalizationGeneration = generation;
@@ -2880,8 +3120,9 @@ export class InterviewerCore {
 
   /** Frames Gemini audio; the ESP32 applies flow control at its jitter queue. */
   queueOutputAudio(pcm: Uint8Array, connection: InterviewConnection): void {
-    // The warm-up turn exists only to absorb the cold-session anomaly.
-    if (this.openingStage === "warming_up") {
+    // The warm-up turn exists only to absorb the cold-session anomaly, and an
+    // ended interview has no more questions to hear.
+    if (this.openingStage === "warming_up" || this.deferredEnd) {
       return;
     }
 
@@ -3031,11 +3272,12 @@ export class InterviewerCore {
         this.openingAudioRetryCount = 0;
         this.lastOpeningTranscript = "";
         this.sendAssistantTranscript(target, examinerSpeech);
-        this.activeQuestion = firstQuestion;
+        this.beginExchange(examinerSpeech);
         this.updateInterview(target, {
           openingStage: "complete",
           casePresentation: this.openingCaseText,
           currentQuestion: firstQuestion,
+          pendingExchange: this.pendingExchangeState(),
         });
         this.log("info", "first_question_ready", {
           questionCharacters: firstQuestion.length,
@@ -3054,11 +3296,13 @@ export class InterviewerCore {
       return;
     }
 
-    if (
-      /^(?:take your time\s*[—-]?\s*please continue|please answer the clinical question)[.!]?$/i.test(
-        examinerSpeech,
-      )
-    ) {
+    const redirection = redirectionKind(examinerSpeech);
+
+    if (redirection) {
+      if (redirection === "unfinished") {
+        this.keepUnfinishedAnswer(answer);
+      }
+
       this.sendStatus(connection, "listening");
 
       return;
@@ -3084,17 +3328,18 @@ export class InterviewerCore {
         // The answer just given replies to whatever was last asked; the probe
         // in `examinerSpeech` is what the *next* answer will reply to.
         this.recordAnswerToActiveQuestion(answer);
-        const probe = questionForDisplay(examinerSpeech) || this.state.currentQuestion;
-        this.activeQuestion = probe;
+        this.activeQuestion = examinerSpeech || this.state.currentQuestion;
         this.persistPendingExchange();
-        this.updateInterview(connection, { currentQuestion: probe });
       } else {
         // A case-information reply does not ask anything new, so the candidate
-        // is still answering the same question.
-        this.updateInterview(connection, {
-          currentQuestion: questionForDisplay(examinerSpeech) || this.state.currentQuestion,
-        });
+        // is still answering the same question. What was disclosed does change
+        // how the rest of the answer should be judged.
+        this.recordCaseInformation(answer, examinerSpeech);
       }
+
+      this.updateInterview(connection, {
+        currentQuestion: questionForDisplay(examinerSpeech) || this.state.currentQuestion,
+      });
 
       this.sendStatus(connection, "listening");
 
@@ -3105,15 +3350,19 @@ export class InterviewerCore {
     const exchangeQuestion = this.pendingQuestion || this.state.currentQuestion;
     const followUps = this.pendingFollowUps;
     const exchangeAnswer = this.pendingAnswer;
-    this.pendingQuestion = "";
-    this.pendingAnswer = "";
-    this.pendingFollowUps = [];
+    const caseInformation = this.pendingCaseInformation;
 
     const exchange: InterviewExchange = { question: exchangeQuestion, answer: exchangeAnswer };
 
     if (followUps.length > 0) {
       exchange.followUps = followUps;
     }
+
+    if (caseInformation.length > 0) {
+      exchange.caseInformation = caseInformation;
+    }
+
+    this.beginExchange(examinerSpeech);
 
     const exchanges = [...this.state.exchanges, exchange];
 
@@ -3138,11 +3387,11 @@ export class InterviewerCore {
     const nextQuestion =
       questionForDisplay(examinerSpeech) || "The next clinical question is being prepared.";
 
-    this.activeQuestion = nextQuestion;
+    this.activeQuestion ||= nextQuestion;
     this.updateInterview(connection, {
       phase: "interviewing",
       currentQuestion: nextQuestion,
-      pendingExchange: undefined,
+      pendingExchange: this.pendingExchangeState(),
       exchanges,
     });
     this.sendStatus(connection, "listening");
@@ -3153,8 +3402,10 @@ export class InterviewerCore {
    * The first answer of an exchange is the primary one; every later answer is a
    * follow-up, so the report can tell volunteered content from prompted content.
    */
-  recordAnswerToActiveQuestion(answer: string): void {
+  recordAnswerToActiveQuestion(latest: string): void {
     const question = this.activeQuestion || this.state.currentQuestion;
+    const answer = this.withPartialAnswer(latest);
+    this.pendingPartialAnswer = "";
 
     if (!this.pendingQuestion) {
       this.pendingQuestion = question;
@@ -3178,27 +3429,79 @@ export class InterviewerCore {
     this.persistPendingExchange();
   }
 
-  persistPendingExchange(): void {
-    if (!this.pendingQuestion) {
-      if (this.state.pendingExchange) {
-        this.setState({ ...this.state, pendingExchange: undefined });
-      }
+  keepUnfinishedAnswer(answer: string): void {
+    this.pendingPartialAnswer = this.withPartialAnswer(answer);
+    this.persistPendingExchange();
+  }
 
+  /** Joins an unfinished answer to the words that completed it. */
+  withPartialAnswer(latest: string): string {
+    return normalizeTranscript(`${this.pendingPartialAnswer} ${latest}`);
+  }
+
+  /** Starts an exchange with the examiner's whole turn as its question. */
+  beginExchange(examinerSpeech: string): void {
+    this.pendingQuestion = "";
+    this.pendingAnswer = "";
+    this.pendingFollowUps = [];
+    this.pendingCaseInformation = [];
+    this.pendingPartialAnswer = "";
+    this.activeQuestion = examinerSpeech;
+  }
+
+  recordCaseInformation(request: string, response: string): void {
+    const stopInstruction = /use end interview to stop/i.test(response);
+
+    if (
+      !response ||
+      stopInstruction ||
+      this.pendingCaseInformation.length >= MAX_CASE_INFORMATION_PER_EXCHANGE
+    ) {
       return;
     }
 
-    this.setState({
-      ...this.state,
-      pendingExchange: {
-        question: normalizeTranscript(this.pendingQuestion),
-        answer: normalizeTranscript(this.pendingAnswer),
-        followUps: this.pendingFollowUps.slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE).map((followUp) => ({
-          question: normalizeTranscript(followUp.question),
-          answer: normalizeTranscript(followUp.answer),
-        })),
-        activeQuestion: normalizeTranscript(this.activeQuestion),
-      },
-    });
+    const disclosure: CaseInformation = {
+      request: request.slice(0, 1_200),
+      response: response.slice(0, 1_200),
+      afterReplies: this.pendingQuestion ? this.pendingFollowUps.length + 1 : 0,
+    };
+
+    if (this.pendingPartialAnswer) {
+      disclosure.afterCharacters = this.pendingPartialAnswer.length;
+    }
+
+    this.pendingCaseInformation.push(disclosure);
+    this.persistPendingExchange();
+  }
+
+  persistPendingExchange(): void {
+    this.setState({ ...this.state, pendingExchange: this.pendingExchangeState() });
+  }
+
+  pendingExchangeState(): PediatricInterviewerState["pendingExchange"] {
+    if (!this.pendingQuestion && !this.activeQuestion) {
+      return undefined;
+    }
+
+    const pending: NonNullable<PediatricInterviewerState["pendingExchange"]> = {
+      question: normalizeTranscript(this.pendingQuestion),
+      answer: normalizeTranscript(this.pendingAnswer),
+      followUps: this.pendingFollowUps.slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE).map((followUp) => ({
+        question: normalizeTranscript(followUp.question),
+        answer: normalizeTranscript(followUp.answer),
+      })),
+      activeQuestion: normalizeTranscript(this.activeQuestion),
+    };
+
+    if (this.pendingCaseInformation.length > 0) {
+      pending.caseInformation = this.pendingCaseInformation.map((item) => ({ ...item }));
+    }
+
+    if (this.pendingPartialAnswer) {
+      pending.partialAnswer = this.pendingPartialAnswer;
+    }
+
+    return pending;
   }
 
   /**
@@ -3351,7 +3654,7 @@ export class InterviewerCore {
     try {
       const retry: InterviewRetry = (operation, options) => this.retry(operation, options);
 
-      const { evaluation, cheatsheet } = await this.services.finalizeInterviewReport(
+      const { evaluation, report } = await this.services.finalizeInterviewReport(
         snapshot,
         this.env.INTERVIEW_REPORTS,
         retry,
@@ -3368,16 +3671,19 @@ export class InterviewerCore {
         pendingExchange: undefined,
         exchanges: cloneInterviewExchanges(snapshot.exchanges),
         evaluation,
-        cheatsheetAvailable: Boolean(cheatsheet),
+        cheatsheetAvailable: false,
       });
       this.log("info", "interview_completed", {
         reportId: snapshot.reportId,
         outcome: evaluation.outcome,
         savedAnswerCount: snapshot.exchanges.length,
-        cheatsheetAvailable: Boolean(cheatsheet),
       });
       this.notifyCompletedReport(reportConnection);
       this.closeLiveSession("interview complete", connection);
+      this.runProtected(
+        () => this.addCheatsheet(snapshot, report, retry),
+        "cheatsheet_generation_failed",
+      );
     } catch (error) {
       if (this.currentInterviewGeneration() !== snapshot.interviewGeneration) {
         return;
@@ -3399,6 +3705,33 @@ export class InterviewerCore {
         type: "error",
         message: "The review could not be saved yet. Retry report recovery in a moment.",
       });
+    }
+  }
+
+  /**
+   * Prepares the study aid after the result is delivered. It is not part of
+   * `finalizationPromise`, so it can neither fail the review nor block the next
+   * interview, and it only marks the report it was built for.
+   */
+  async addCheatsheet(
+    snapshot: InterviewFinalizationSnapshot,
+    report: StoredInterviewReport,
+    retry: InterviewRetry,
+  ): Promise<void> {
+    await this.services.addInterviewCheatsheet(
+      snapshot.apiKey,
+      snapshot.topic,
+      report,
+      this.env.INTERVIEW_REPORTS,
+      retry,
+    );
+
+    if (
+      this.state.phase === "complete" &&
+      this.state.reportId === snapshot.reportId &&
+      this.currentInterviewGeneration() === snapshot.interviewGeneration
+    ) {
+      this.setState({ ...this.state, cheatsheetAvailable: true });
     }
   }
 

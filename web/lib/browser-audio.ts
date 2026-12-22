@@ -19,10 +19,13 @@ const SPEECH_LEVEL = 0.025;
 
 const MAX_PLAYBACK_QUEUE = 32;
 
-type AudioCallbacks = {
+export type AudioCallbacks = {
   onCaptureUnavailable?: () => void;
   onLevel: (level: number) => void;
-  onAutoCommit: () => void;
+  /** The spoken answer ended, by silence or by `finishAnswer`. */
+  onAnswerFinished: () => void;
+  /** Whether the open answer contains speech that `finishAnswer` could submit. */
+  onAnswerStartedChange: (started: boolean) => void;
   onSpeakingChange: (speaking: boolean) => void;
 };
 
@@ -45,9 +48,11 @@ export class BrowserInterviewAudio {
   private startPromise?: Promise<boolean>;
   private send?: (data: ArrayBuffer) => void;
   private listeningRequested = false;
+  private paused = false;
   private captureEnabled = false;
   private muted = false;
   private heardSpeech = false;
+  private answerStarted = false;
   private lastSpeechAt = 0;
   private commitSent = false;
   private lastLevelEmittedAt = 0;
@@ -215,31 +220,63 @@ export class BrowserInterviewAudio {
       this.heardSpeech = true;
       this.lastSpeechAt = now;
       this.commitSent = false;
+      this.setAnswerStarted(true);
 
       return;
     }
 
     if (this.heardSpeech && !this.commitSent && now - this.lastSpeechAt >= SILENCE_MS) {
-      this.commitSent = true;
-      this.listeningRequested = false;
-      this.captureEnabled = false;
-      this.syncMicrophoneTrack();
-      this.callbacks.onAutoCommit();
+      this.submitAnswer();
+    }
+  }
+
+  /** Submits the spoken answer now instead of waiting for the silence limit. */
+  finishAnswer(): void {
+    if (this.answerStarted) {
+      this.submitAnswer();
+    }
+  }
+
+  private submitAnswer(): void {
+    this.commitSent = true;
+    this.listeningRequested = false;
+    this.captureEnabled = false;
+    this.setAnswerStarted(false);
+    this.syncMicrophoneTrack();
+    this.callbacks.onAnswerFinished();
+  }
+
+  private setAnswerStarted(started: boolean): void {
+    if (this.answerStarted !== started) {
+      this.answerStarted = started;
+      this.callbacks.onAnswerStartedChange(started);
     }
   }
 
   setListening(listening: boolean): void {
     this.listeningRequested = listening;
+
+    if (!listening) {
+      this.setAnswerStarted(false);
+    }
+
+    this.syncCaptureState();
+  }
+
+  /** Stops capture, for example while typing, without giving up the open answer. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
     this.syncCaptureState();
   }
 
   private syncCaptureState(): void {
     const wasEnabled = this.captureEnabled;
-    this.captureEnabled = this.listeningRequested && this.playbackSources.size === 0;
+    this.captureEnabled =
+      this.listeningRequested && !this.paused && this.playbackSources.size === 0;
     this.syncMicrophoneTrack();
 
     if (this.captureEnabled && !wasEnabled) {
-      this.heardSpeech = false;
+      this.heardSpeech = this.answerStarted;
       this.commitSent = false;
       this.lastSpeechAt = this.platform.now();
     }
@@ -435,6 +472,7 @@ export class BrowserInterviewAudio {
     this.lifecycleGeneration += 1;
     this.startPromise = undefined;
     this.listeningRequested = false;
+    this.setAnswerStarted(false);
     this.captureEnabled = false;
     this.interruptPlayback();
     this.cleanup();

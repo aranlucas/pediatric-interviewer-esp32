@@ -6,7 +6,6 @@ import {
   interviewIsRunning,
   interviewLocksSetup,
   questionCountForSelection,
-  shouldCaptureInterviewAudio,
   statusAfterRejectedTextAnswer,
   TOPICS,
   topicSelectionLabel,
@@ -66,12 +65,5 @@ describe("interview helpers", () => {
     expect(statusAfterRejectedTextAnswer("speaking", "thinking")).toBe("speaking");
     expect(statusAfterRejectedTextAnswer("listening", "thinking")).toBe("listening");
     expect(statusAfterRejectedTextAnswer("listening", "evaluating")).toBe("evaluating");
-  });
-
-  it("never captures microphone audio while the typed-answer composer is open", () => {
-    expect(shouldCaptureInterviewAudio("listening", false)).toBe(true);
-    expect(shouldCaptureInterviewAudio("listening", true)).toBe(false);
-    expect(shouldCaptureInterviewAudio("thinking", false)).toBe(false);
-    expect(shouldCaptureInterviewAudio("speaking", false)).toBe(false);
   });
 });

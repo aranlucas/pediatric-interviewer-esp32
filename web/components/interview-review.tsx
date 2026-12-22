@@ -206,7 +206,9 @@ export function InterviewReview({
             {reviewItems.map((score, index) => (
               <button
                 type="button"
-                key={`${score.skill}-${score.skillset}`}
+                // Skillsets can repeat, and a finished list of scores never reorders.
+                // eslint-disable-next-line react/no-array-index-key
+                key={`${index}-${score.skillset}`}
                 onClick={() => onReviewPage(index + 1)}
                 aria-label={`Review ${score.skillset}, score ${score.score} out of 3`}
                 aria-pressed={reviewPage === index + 1}

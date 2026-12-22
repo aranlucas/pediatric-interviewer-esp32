@@ -8,7 +8,7 @@ import {
 import { generateOpeningCase } from "./opening-case";
 import { synthesizeOpeningSpeech } from "./opening-speech";
 import { synthesizeCloudflareSpeech } from "./cloudflare-speech";
-import { finalizeInterviewReport } from "./interview-finalization";
+import { addInterviewCheatsheet, finalizeInterviewReport } from "./interview-finalization";
 
 export {
   PEDIATRIC_TOPICS,
@@ -44,6 +44,7 @@ export class PediatricInterviewer extends Agent<Env & InterviewerEnv, PediatricI
         synthesizeOpeningSpeech,
         synthesizeCloudflareSpeech,
         finalizeInterviewReport,
+        addInterviewCheatsheet,
       },
     );
   }

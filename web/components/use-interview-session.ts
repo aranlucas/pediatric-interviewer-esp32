@@ -8,13 +8,13 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { BrowserInterviewAudio, DEFAULT_OUTPUT_VOLUME } from "@/lib/browser-audio";
 import {
   DEFAULT_DIFFICULTY,
+  interviewHasAnswer,
   interviewKeepsScreenAwake,
   interviewLocksSetup,
   type InterviewDifficulty,
   type InterviewState,
   type InterviewStatus,
   questionCountForSelection,
-  shouldCaptureInterviewAudio,
   statusAfterRejectedTextAnswer,
   type TopicId,
   TOTAL_QUESTIONS,
@@ -88,6 +88,7 @@ export function useInterviewSession({
   const [error, setError] = useState("");
   const [reviewPage, setReviewPage] = useState(0);
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
+  const [answerStarted, setAnswerStarted] = useState(false);
   const [starting, setStarting] = useState(false);
   const [endPending, setEndPending] = useState(false);
   const [wakeLockWarning, setWakeLockWarning] = useState("");
@@ -96,6 +97,7 @@ export function useInterviewSession({
   const statusRef = useRef<InterviewStatus>("idle");
   const serverStatusRef = useRef<InterviewStatus>("idle");
   const textComposerOpenRef = useRef(false);
+  const serverReadyRef = useRef(false);
   const stateRef = useRef<InterviewState>(EMPTY_STATE);
   const hadConnectionRef = useRef(false);
   const recoveryPendingRef = useRef(false);
@@ -106,7 +108,17 @@ export function useInterviewSession({
   const updateTextComposerOpen = useCallback((open: boolean) => {
     textComposerOpenRef.current = open;
     setTextComposerOpen(open);
-    audioRef.current?.setListening(shouldCaptureInterviewAudio(statusRef.current, open));
+    audioRef.current?.setPaused(open || !serverReadyRef.current);
+  }, []);
+
+  /**
+   * A dropped socket pauses the open answer, because the server still holds it.
+   * Capture resumes on the first status after reconnecting, which says whether
+   * the server is still listening.
+   */
+  const updateServerReady = useCallback((ready: boolean) => {
+    serverReadyRef.current = ready;
+    audioRef.current?.setPaused(textComposerOpenRef.current || !ready);
   }, []);
 
   const updateStatus = useCallback(
@@ -165,7 +177,8 @@ export function useInterviewSession({
         );
       },
       onLevel: setLevel,
-      onAutoCommit: () => {
+      onAnswerStartedChange: setAnswerStarted,
+      onAnswerFinished: () => {
         if (sendJson({ type: "commit_turn" })) {
           updateStatus("thinking");
         } else {
@@ -223,14 +236,14 @@ export function useInterviewSession({
             setError("");
           }
 
-          updateStatus(next);
-          audioRef.current?.setListening(
-            shouldCaptureInterviewAudio(next, textComposerOpenRef.current),
-          );
-
-          if (next === "complete") {
-            setView("review");
+          if (next === "idle" && statusRef.current === "evaluating") {
+            // Ending found no answer to grade after all.
+            setView("topics");
           }
+
+          updateStatus(next);
+          audioRef.current?.setListening(next === "listening");
+          updateServerReady(true);
         } else if (message.type === "playback_interrupt") {
           audioRef.current?.interruptPlayback();
         } else if (message.type === "transcript" && message.role === "user") {
@@ -256,6 +269,7 @@ export function useInterviewSession({
           const next = statusAfterRejectedTextAnswer(serverStatusRef.current, statusRef.current);
 
           updateStatus(next);
+          audioRef.current?.setListening(next === "listening");
           updateTextComposerOpen(true);
           setError("The typed answer arrived outside the listening window. Please try again.");
         }
@@ -263,7 +277,7 @@ export function useInterviewSession({
         // The Agents SDK also sends its own protocol messages through this socket.
       }
     },
-    [updateCaption, updateStatus, updateTextComposerOpen],
+    [updateCaption, updateServerReady, updateStatus, updateTextComposerOpen],
   );
 
   const agentQuery = useMemo(() => ({ token: sessionToken }), [sessionToken]);
@@ -303,9 +317,6 @@ export function useInterviewSession({
         // A transient socket loss should not turn a live interview into a report.
         // Preserve the current status and let the Worker restore the active turn.
         setError("Connection restored. Continuing your interview…");
-        audioRef.current?.setListening(
-          shouldCaptureInterviewAudio(statusRef.current, textComposerOpenRef.current),
-        );
       } else {
         setError("");
       }
@@ -316,9 +327,9 @@ export function useInterviewSession({
         onRefreshSession();
       }
 
-      audioRef.current?.setListening(false);
-      audioRef.current?.interruptPlayback();
       setConnected(false);
+      updateServerReady(false);
+      audioRef.current?.interruptPlayback();
       setConnectionState(hadConnectionRef.current ? "reconnecting" : "connecting");
 
       if (pendingEndRef.current) {
@@ -335,8 +346,19 @@ export function useInterviewSession({
     },
     onMessage: handleMessage,
     onStateUpdate: (next) => {
+      const previous = stateRef.current;
       stateRef.current = next;
       setState(next);
+
+      // A finished review only gains its cheat sheet. The candidate may already
+      // be setting up, or starting, their next interview.
+      if (
+        previous.phase === "complete" &&
+        next.phase === "complete" &&
+        previous.reportId === next.reportId
+      ) {
+        return;
+      }
 
       if (next.phase !== "idle") {
         setSelectedTopics(next.topicIds?.length ? next.topicIds : [next.topicId]);
@@ -369,9 +391,9 @@ export function useInterviewSession({
       }
     },
     onConnectionError: (connectionError) => {
-      audioRef.current?.interruptPlayback();
-      audioRef.current?.setListening(false);
       setConnected(false);
+      updateServerReady(false);
+      audioRef.current?.interruptPlayback();
       setConnectionState("error");
       setError(
         connectionError.reason
@@ -388,6 +410,15 @@ export function useInterviewSession({
     // eslint-disable-next-line react/immutability
     agent.binaryType = "arraybuffer";
   }, [agent]);
+
+  const showEndedInterview = useCallback(() => {
+    const expectsReview = interviewHasAnswer(stateRef.current, statusRef.current);
+    updateStatus(expectsReview ? "evaluating" : "idle");
+
+    if (!expectsReview) {
+      setView("topics");
+    }
+  }, [updateStatus]);
 
   useEffect(() => {
     if (!connected || !pendingEndRef.current) {
@@ -407,13 +438,8 @@ export function useInterviewSession({
     pendingEndRef.current = false;
     setEndPending(false);
     setError("");
-    const hasAnswers = stateRef.current.exchanges.length > 0;
-    updateStatus(hasAnswers ? "evaluating" : "idle");
-
-    if (!hasAnswers) {
-      setView("topics");
-    }
-  }, [connected, sendJson, updateStatus]);
+    showEndedInterview();
+  }, [connected, sendJson, showEndedInterview]);
 
   const keepScreenAwake = interviewKeepsScreenAwake(status);
   useEffect(() => {
@@ -561,13 +587,8 @@ export function useInterviewSession({
 
     pendingEndRef.current = false;
     setEndPending(false);
-    const hasAnswers = currentState.exchanges.length > 0;
-    updateStatus(hasAnswers ? "evaluating" : "idle");
-
-    if (!hasAnswers) {
-      setView("topics");
-    }
-  }, [sendJson, updateStatus]);
+    showEndedInterview();
+  }, [sendJson, showEndedInterview, updateStatus]);
 
   function toggleMute() {
     audioRef.current?.setMuted(!muted);
@@ -579,6 +600,8 @@ export function useInterviewSession({
     audioRef.current?.setVolume(next);
   }, []);
 
+  const finishSpokenAnswer = useCallback(() => audioRef.current?.finishAnswer(), []);
+
   const submitTypedAnswer = useCallback(
     (event: FormEvent) => {
       event.preventDefault();
@@ -587,8 +610,6 @@ export function useInterviewSession({
       if (!text || statusRef.current !== "listening") {
         return;
       }
-
-      audioRef.current?.setListening(false);
 
       if (!sendJson({ type: "candidate_text", text })) {
         setError("The interviewer connection is not ready. Please retry your answer.");
@@ -633,6 +654,7 @@ export function useInterviewSession({
     reviewPage,
     setReviewPage,
     browserSpeaking,
+    answerStarted,
     starting,
     endPending,
     wakeLockWarning: keepScreenAwake ? wakeLockWarning : "",
@@ -643,6 +665,7 @@ export function useInterviewSession({
     endInterview,
     toggleMute,
     updateVolume,
+    finishSpokenAnswer,
     submitTypedAnswer,
     retryConnection,
   };

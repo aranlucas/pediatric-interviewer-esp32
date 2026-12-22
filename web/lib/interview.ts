@@ -140,7 +140,10 @@ export function topicSelectionLabel(topicIds: readonly TopicId[]): string {
 export function statusCopy(status: InterviewStatus, questionCount = TOTAL_QUESTIONS) {
   switch (status) {
     case "listening":
-      return { label: "Listening", detail: "Speak naturally. Angry Cat advances when you pause." };
+      return {
+        label: "Listening",
+        detail: "Press Done speaking, or pause for five seconds.",
+      };
     case "speaking":
       return { label: "Speaking", detail: "Listen to the examiner, then answer aloud." };
     case "thinking":
@@ -168,11 +171,13 @@ export function statusAfterRejectedTextAnswer(
   return currentStatus === "thinking" ? serverStatus : currentStatus;
 }
 
-export function shouldCaptureInterviewAudio(
-  status: InterviewStatus,
-  textComposerOpen: boolean,
-): boolean {
-  return status === "listening" && !textComposerOpen;
+/** Whether ending now leaves something to grade, including an answer still being considered. */
+export function interviewHasAnswer(state: InterviewState, status: InterviewStatus): boolean {
+  return (
+    state.exchanges.length > 0 ||
+    Boolean(state.pendingExchange?.answer) ||
+    (status === "thinking" && Boolean(state.pendingExchange))
+  );
 }
 
 export function interviewKeepsScreenAwake(status: InterviewStatus): boolean {

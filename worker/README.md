@@ -68,8 +68,14 @@ The runtime owns the presented case and completion boundary. It saves the case
 before playback, recovers the pending question/probe from durable state, and
 salvages answered work into a partial report after an unrecoverable interruption.
 Candidate audio replay is process-local: hard eviction can require repeating
-that answer. Opening-speech failure returns to retryable idle; an optional
-cheatsheet failure does not discard the main review.
+that answer. Opening-speech failure returns to retryable idle. The result is
+delivered as soon as grading is saved; the optional cheatsheet is added to the
+same report afterwards, and its failure does not affect the review. Ending while
+an answer is being considered waits up to 10 seconds for it, then grades it.
+
+Grading receives the case as it was read out and any findings disclosed during
+the interview, in the order they were given. The runtime matches scores to
+questions by ID, and an evaluation with a score of 1 cannot be reported as a pass.
 
 `GET /health` and `/interviewer/health` are public capability checks. Private
 artifacts are served from `/interviewer/reports/<report-id>.json`, `.md`, or
