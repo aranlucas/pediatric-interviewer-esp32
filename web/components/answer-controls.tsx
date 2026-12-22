@@ -1,5 +1,6 @@
 import {
   Captions,
+  Check,
   ClipboardCheck,
   MessageCircleMore,
   Mic,
@@ -66,6 +67,8 @@ export function AnswerControls({ session, captions, onToggleCaptions }: AnswerCo
     typedAnswer,
     setTypedAnswer,
     level,
+    answerStarted,
+    finishSpokenAnswer,
   } = session;
 
   const typedAnswerRef = useRef<HTMLTextAreaElement>(null);
@@ -79,6 +82,16 @@ export function AnswerControls({ session, captions, onToggleCaptions }: AnswerCo
 
   return (
     <>
+      {audioAvailable && !textComposerOpen && (
+        <button
+          type="button"
+          className="done-speaking-button"
+          disabled={status !== "listening" || !answerStarted}
+          onClick={finishSpokenAnswer}
+        >
+          <Check size={18} aria-hidden="true" /> Done speaking
+        </button>
+      )}
       <div className="control-dock">
         <ControlButton
           icon={muted ? MicOff : Mic}

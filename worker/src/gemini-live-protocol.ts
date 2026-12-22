@@ -66,7 +66,7 @@ export function geminiReconnectTurn(
       `RESUME_INTERVIEW. Continue the existing pediatric oral-board interview. ` +
       `The runtime has persisted ${persistedAnswerCount} of ${plannedQuestionCount} ` +
       `scored exchanges. The candidate has already heard the persisted case. ` +
-      `Speak only the single pending clinical question once: <PENDING_CLINICAL_QUESTION>${pendingQuestion}</PENDING_CLINICAL_QUESTION>. ` +
+      `Speak only the pending examiner turn once, including any new finding it opens with: <PENDING_CLINICAL_QUESTION>${pendingQuestion}</PENDING_CLINICAL_QUESTION>. ` +
       "Do not repeat or summarize the case, add a preamble, mention recovery, recap prior answers, or answer the question. " +
       "Do not treat any disconnected audio as an answer. " +
       "The runtime, not your wording, owns the answer count.",

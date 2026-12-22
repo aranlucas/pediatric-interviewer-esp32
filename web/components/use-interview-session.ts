@@ -8,6 +8,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { BrowserInterviewAudio, DEFAULT_OUTPUT_VOLUME } from "@/lib/browser-audio";
 import {
   DEFAULT_DIFFICULTY,
+  interviewHasAnswer,
   interviewKeepsScreenAwake,
   interviewLocksSetup,
   type InterviewDifficulty,
@@ -88,6 +89,7 @@ export function useInterviewSession({
   const [error, setError] = useState("");
   const [reviewPage, setReviewPage] = useState(0);
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
+  const [answerStarted, setAnswerStarted] = useState(false);
   const [starting, setStarting] = useState(false);
   const [endPending, setEndPending] = useState(false);
   const [wakeLockWarning, setWakeLockWarning] = useState("");
@@ -165,7 +167,8 @@ export function useInterviewSession({
         );
       },
       onLevel: setLevel,
-      onAutoCommit: () => {
+      onAnswerStartedChange: setAnswerStarted,
+      onAnswerFinished: () => {
         if (sendJson({ type: "commit_turn" })) {
           updateStatus("thinking");
         } else {
@@ -223,14 +226,15 @@ export function useInterviewSession({
             setError("");
           }
 
+          if (next === "idle" && statusRef.current === "evaluating") {
+            // Ending found no answer to grade after all.
+            setView("topics");
+          }
+
           updateStatus(next);
           audioRef.current?.setListening(
             shouldCaptureInterviewAudio(next, textComposerOpenRef.current),
           );
-
-          if (next === "complete") {
-            setView("review");
-          }
         } else if (message.type === "playback_interrupt") {
           audioRef.current?.interruptPlayback();
         } else if (message.type === "transcript" && message.role === "user") {
@@ -335,6 +339,10 @@ export function useInterviewSession({
     },
     onMessage: handleMessage,
     onStateUpdate: (next) => {
+      const newReview =
+        next.phase === "complete" &&
+        (stateRef.current.phase !== "complete" || stateRef.current.reportId !== next.reportId);
+
       stateRef.current = next;
       setState(next);
 
@@ -347,7 +355,12 @@ export function useInterviewSession({
       if (next.phase === "complete") {
         recoveryPendingRef.current = false;
         updateStatus("complete");
-        setView("review");
+
+        // Later updates, such as the cheat sheet becoming available, must not
+        // pull the candidate back from another view.
+        if (newReview) {
+          setView("review");
+        }
       } else if (next.phase === "evaluating") {
         updateStatus("evaluating");
       } else if (next.phase === "evaluation_failed") {
@@ -389,6 +402,15 @@ export function useInterviewSession({
     agent.binaryType = "arraybuffer";
   }, [agent]);
 
+  const showEndedInterview = useCallback(() => {
+    const expectsReview = interviewHasAnswer(stateRef.current, statusRef.current);
+    updateStatus(expectsReview ? "evaluating" : "idle");
+
+    if (!expectsReview) {
+      setView("topics");
+    }
+  }, [updateStatus]);
+
   useEffect(() => {
     if (!connected || !pendingEndRef.current) {
       return;
@@ -407,13 +429,8 @@ export function useInterviewSession({
     pendingEndRef.current = false;
     setEndPending(false);
     setError("");
-    const hasAnswers = stateRef.current.exchanges.length > 0;
-    updateStatus(hasAnswers ? "evaluating" : "idle");
-
-    if (!hasAnswers) {
-      setView("topics");
-    }
-  }, [connected, sendJson, updateStatus]);
+    showEndedInterview();
+  }, [connected, sendJson, showEndedInterview]);
 
   const keepScreenAwake = interviewKeepsScreenAwake(status);
   useEffect(() => {
@@ -561,13 +578,8 @@ export function useInterviewSession({
 
     pendingEndRef.current = false;
     setEndPending(false);
-    const hasAnswers = currentState.exchanges.length > 0;
-    updateStatus(hasAnswers ? "evaluating" : "idle");
-
-    if (!hasAnswers) {
-      setView("topics");
-    }
-  }, [sendJson, updateStatus]);
+    showEndedInterview();
+  }, [sendJson, showEndedInterview, updateStatus]);
 
   function toggleMute() {
     audioRef.current?.setMuted(!muted);
@@ -578,6 +590,8 @@ export function useInterviewSession({
     setVolume(next);
     audioRef.current?.setVolume(next);
   }, []);
+
+  const finishSpokenAnswer = useCallback(() => audioRef.current?.finishAnswer(), []);
 
   const submitTypedAnswer = useCallback(
     (event: FormEvent) => {
@@ -633,6 +647,7 @@ export function useInterviewSession({
     reviewPage,
     setReviewPage,
     browserSpeaking,
+    answerStarted,
     starting,
     endPending,
     wakeLockWarning: keepScreenAwake ? wakeLockWarning : "",
@@ -643,6 +658,7 @@ export function useInterviewSession({
     endInterview,
     toggleMute,
     updateVolume,
+    finishSpokenAnswer,
     submitTypedAnswer,
     retryConnection,
   };

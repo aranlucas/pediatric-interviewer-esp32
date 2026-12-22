@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as SessionTokenModule from "@/lib/session-token";
 
+import type { AudioCallbacks } from "@/lib/browser-audio";
+
 import { AngryCatApp } from "@/components/angry-cat-app";
 import { requestBrowserSessionToken } from "@/lib/session-token";
 
@@ -25,6 +27,9 @@ const { mockAudio } = vi.hoisted(() => ({
       setVolume = vi.fn();
       interruptPlayback = vi.fn();
       playPcm16 = vi.fn().mockResolvedValue(undefined);
+      finishAnswer = vi.fn();
+
+      constructor(readonly callbacks: AudioCallbacks) {}
     },
   ),
 }));
@@ -74,6 +79,17 @@ async function renderConnectedApp() {
 
   return view;
 }
+
+function receiveStatus(status: string) {
+  act(() =>
+    agentOptions().onMessage?.(
+      new MessageEvent("message", { data: JSON.stringify({ type: "status", status }) }),
+    ),
+  );
+}
+
+const currentTab = (name: string) =>
+  screen.getByRole("button", { name }).getAttribute("aria-current");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -168,6 +184,84 @@ describe("interview experience lifecycle", () => {
       screen.getByRole<HTMLButtonElement>("button", { name: "Start 6-question interview" })
         .disabled,
     ).toBe(false);
+  });
+
+  const interviewing = {
+    phase: "interviewing",
+    topicId: "behavior_guidance",
+    currentQuestion: "What is your diagnosis?",
+    exchanges: [],
+    reportId: "",
+    pendingExchange: {
+      question: "",
+      answer: "",
+      followUps: [],
+      activeQuestion: "What is your diagnosis?",
+    },
+  };
+
+  const complete = {
+    ...interviewing,
+    phase: "complete",
+    pendingExchange: undefined,
+    exchanges: [{ question: "What is your diagnosis?", answer: "Pulpitis." }],
+    reportId: "report-1",
+    cheatsheetAvailable: false,
+    evaluation: { outcome: "pass", examinerSummary: "Good.", scoreSummary: [] },
+  };
+
+  it("stays where the candidate went when the cheat sheet arrives after the result", async () => {
+    await renderConnectedApp();
+    act(() => agentOptions().onStateUpdate?.(complete, "server"));
+    expect(currentTab("Review")).toBe("page");
+    expect(screen.queryByRole("button", { name: "Download cheat sheet" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Topics" }));
+    act(() => agentOptions().onStateUpdate?.({ ...complete, cheatsheetAvailable: true }, "server"));
+
+    expect(currentTab("Topics")).toBe("page");
+    expect(screen.getByRole("button", { name: "Download cheat sheet" })).toBeDefined();
+  });
+
+  it("waits for a review when ending while the first answer is being considered", async () => {
+    await renderConnectedApp();
+    act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
+    fireEvent.click(screen.getByRole("button", { name: "Interview" }));
+    receiveStatus("thinking");
+    fireEvent.click(screen.getByRole("button", { name: "End interview" }));
+
+    expect(currentTab("Interview")).toBe("page");
+    expect(screen.getAllByRole("button", { name: "Preparing review…" })).not.toHaveLength(0);
+
+    receiveStatus("idle");
+    expect(currentTab("Topics")).toBe("page");
+  });
+
+  it("returns to setup when ending before anything was answered", async () => {
+    await renderConnectedApp();
+    act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
+    fireEvent.click(screen.getByRole("button", { name: "Interview" }));
+    receiveStatus("listening");
+    fireEvent.click(screen.getByRole("button", { name: "End interview" }));
+
+    expect(currentTab("Topics")).toBe("page");
+  });
+
+  it("offers Done speaking only once the candidate has started answering", async () => {
+    await renderConnectedApp();
+    act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
+    fireEvent.click(screen.getByRole("button", { name: "Interview" }));
+    receiveStatus("listening");
+    const done = screen.getByRole<HTMLButtonElement>("button", { name: "Done speaking" });
+    expect(done.disabled).toBe(true);
+
+    const callbacks = mockAudio.mock.lastCall?.[0];
+    act(() => callbacks?.onAnswerStartedChange(true));
+    expect(done.disabled).toBe(false);
+    act(() => callbacks?.onAnswerFinished());
+
+    expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "commit_turn" }));
+    expect(done.disabled).toBe(true);
   });
 
   it("closes typed answers and disables capture when evaluation begins", async () => {

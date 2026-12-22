@@ -8,6 +8,7 @@ import {
   evaluateInterview,
   buildInterviewCheatsheet,
   shouldRetryGeminiError,
+  storeInterviewCheatsheet,
   storeInterviewReport,
   type InterviewCheatsheet,
   type InterviewEvaluation,
@@ -16,7 +17,6 @@ import {
   type ReportStore,
 } from "./interview-report";
 import type { InterviewDifficulty } from "./interview-config";
-import { workerLog } from "./log";
 
 export type InterviewFinalizationSnapshot = {
   apiKey: string;
@@ -46,7 +46,7 @@ export type InterviewRetry = <T>(
 
 export type FinalizedInterview = {
   evaluation: InterviewEvaluation;
-  cheatsheet?: InterviewCheatsheet;
+  report: StoredInterviewReport;
 };
 
 export function cloneInterviewExchanges(
@@ -57,6 +57,10 @@ export function cloneInterviewExchanges(
 
     if (exchange.followUps) {
       copy.followUps = exchange.followUps.map((followUp) => ({ ...followUp }));
+    }
+
+    if (exchange.caseInformation) {
+      copy.caseInformation = exchange.caseInformation.map((item) => ({ ...item }));
     }
 
     return copy;
@@ -81,6 +85,7 @@ export async function finalizeInterviewReport(
         snapshot.exchanges,
         snapshot.questionCount,
         snapshot.difficulty,
+        snapshot.casePresentation,
       ),
     {
       maxAttempts: 3,
@@ -89,27 +94,6 @@ export async function finalizeInterviewReport(
       shouldRetry: (error) => shouldRetryGeminiError(error),
     },
   );
-
-  // The cheat sheet is a study aid, not the result. A failure here must never
-  // cost the candidate the report they just earned.
-  let cheatsheet: InterviewCheatsheet | undefined;
-
-  try {
-    cheatsheet = await retry(
-      () => buildInterviewCheatsheet(snapshot.apiKey, snapshot.topic, evaluation),
-      {
-        maxAttempts: 2,
-        baseDelayMs: 300,
-        maxDelayMs: 2_000,
-        shouldRetry: (error) => shouldRetryGeminiError(error),
-      },
-    );
-  } catch (error) {
-    workerLog("error", "cheatsheet_generation_failed", {
-      reportId: snapshot.reportId,
-      error: String(error).slice(0, 200),
-    });
-  }
 
   const report: StoredInterviewReport = {
     schemaVersion: 3,
@@ -138,21 +122,39 @@ export async function finalizeInterviewReport(
     report.casePresentation = snapshot.casePresentation;
   }
 
-  if (cheatsheet) {
-    report.cheatsheet = cheatsheet;
-  }
-
   await retry(() => storeInterviewReport(reports, report), {
     maxAttempts: 3,
     baseDelayMs: 200,
     maxDelayMs: 2_000,
   });
 
-  const result: FinalizedInterview = { evaluation };
+  return { evaluation, report };
+}
 
-  if (cheatsheet) {
-    result.cheatsheet = cheatsheet;
-  }
+/**
+ * Adds the optional study aid to a report that is already saved. It runs after
+ * the candidate has their result, so a slow or failed cheat sheet costs nothing
+ * else. The standalone sheet is written before the report is updated to embed
+ * it, which keeps the sheet available even if that update fails.
+ */
+export async function addInterviewCheatsheet(
+  apiKey: string,
+  topic: InterviewTopic,
+  report: StoredInterviewReport,
+  reports: ReportStore,
+  retry: InterviewRetry,
+): Promise<InterviewCheatsheet> {
+  const cheatsheet = await retry(() => buildInterviewCheatsheet(apiKey, topic, report.evaluation), {
+    maxAttempts: 2,
+    baseDelayMs: 300,
+    maxDelayMs: 2_000,
+    shouldRetry: (error) => shouldRetryGeminiError(error),
+  });
 
-  return result;
+  const complete: StoredInterviewReport = { ...report, cheatsheet };
+  const storeOptions = { maxAttempts: 3, baseDelayMs: 200, maxDelayMs: 2_000 };
+  await retry(() => storeInterviewCheatsheet(reports, complete), storeOptions);
+  await retry(() => storeInterviewReport(reports, complete), storeOptions);
+
+  return cheatsheet;
 }

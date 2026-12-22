@@ -66,14 +66,35 @@ export const MAX_FOLLOW_UPS_PER_EXCHANGE = 4;
 
 /** One examiner probe and the candidate's reply to it. */
 export const interviewFollowUpSchema = z.object({
-  question: z.string().min(1).max(1_200),
+  question: z.string().min(1).max(4_000),
   answer: z.string().min(1).max(4_000),
 });
 
+/** Disclosures kept per exchange. Further ones are still spoken, just not saved. */
+export const MAX_CASE_INFORMATION_PER_EXCHANGE = 10;
+
+/**
+ * A finding the examiner disclosed on request. `afterReplies` is how many
+ * replies the candidate had already given in this exchange, so a reader can tell
+ * which answers were given with and without it.
+ */
+export const caseInformationSchema = z.object({
+  request: z.string().min(1).max(1_200),
+  response: z.string().min(1).max(1_200),
+  afterReplies: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_FOLLOW_UPS_PER_EXCHANGE + 1),
+});
+
 export const interviewExchangeSchema = z.object({
-  question: z.string().min(1).max(1_200),
+  // The examiner's whole turn. A question often opens with a new finding that
+  // the answer depends on, so storing only its last sentence loses the case.
+  question: z.string().min(1).max(4_000),
   answer: z.string().min(1).max(4_000),
   followUps: z.array(interviewFollowUpSchema).max(MAX_FOLLOW_UPS_PER_EXCHANGE).optional(),
+  caseInformation: z.array(caseInformationSchema).max(MAX_CASE_INFORMATION_PER_EXCHANGE).optional(),
 });
 
 export const evaluatedExchangeSchema = interviewExchangeSchema.extend({
@@ -146,6 +167,8 @@ export type InterviewExchange = z.infer<typeof interviewExchangeSchema>;
 
 export type InterviewFollowUp = z.infer<typeof interviewFollowUpSchema>;
 
+export type CaseInformation = z.infer<typeof caseInformationSchema>;
+
 export type InterviewEvaluation = z.infer<typeof interviewEvaluationSchema>;
 
 export type InterviewCheatsheet = z.infer<typeof interviewCheatsheetSchema>;
@@ -181,7 +204,7 @@ export type StoredInterviewReport = {
 };
 
 // Gemini's schema subset omits string lengths; local Zod validation still
-// enforces them. Follow-ups come from the saved transcript, never the evaluator.
+// enforces them.
 function geminiResponseSchema(schema: z.ZodType) {
   const result = z.toJSONSchema(schema, {
     override: ({ jsonSchema }) => {
@@ -195,16 +218,39 @@ function geminiResponseSchema(schema: z.ZodType) {
   return result;
 }
 
-const providerEvaluatedExchangeSchema = evaluatedExchangeSchema.omit({ followUps: true });
-
-export function interviewEvaluationJsonSchemaFor(exchangeCount: number) {
-  return geminiResponseSchema(
-    interviewEvaluationSchema.extend({
-      scoreSummary: interviewEvaluationSchema.shape.scoreSummary.max(exchangeCount),
-      exchanges: z.array(providerEvaluatedExchangeSchema).length(exchangeCount),
-    }),
-  );
+function exchangeIds(count: number): string[] {
+  return Array.from({ length: count }, (_, index) => `q${index + 1}`);
 }
+
+/**
+ * What the evaluator returns. It names each exchange by ID instead of repeating
+ * the transcript, and scores each one once: the score summary is derived from
+ * the same rows, so the two can never disagree. The outcome comes last so it is
+ * written after the scores it depends on.
+ */
+export function providerEvaluationSchemaFor(exchangeCount: number) {
+  const { score, skill, skillset, feedback, idealResponse } = evaluatedExchangeSchema.shape;
+
+  return z.object({
+    exchanges: z
+      .array(
+        z.object({
+          id: z.enum(exchangeIds(exchangeCount)),
+          skillset,
+          skill,
+          feedback,
+          idealResponse,
+          rationale: interviewEvaluationSchema.shape.scoreSummary.element.shape.rationale,
+          score,
+        }),
+      )
+      .length(exchangeCount),
+    examinerSummary: interviewEvaluationSchema.shape.examinerSummary,
+    outcome: outcomeSchema,
+  });
+}
+
+type ProviderEvaluation = z.infer<ReturnType<typeof providerEvaluationSchemaFor>>;
 
 function clean(value: string, maximum: number): string {
   return value.replaceAll(/\s+/g, " ").trim().slice(0, maximum);
@@ -318,18 +364,49 @@ async function geminiGenerateContent(apiKey: string, body: GenerateContentBody, 
     .parse(JSON.parse(payloadText));
 }
 
+type TranscriptTurn = {
+  speaker: "examiner" | "candidate";
+  kind: "question" | "answer" | "probe" | "information_request" | "case_information";
+  text: string;
+};
+
+/** One exchange in the order it was spoken. */
+export function exchangeTurns(exchange: InterviewExchange): TranscriptTurn[] {
+  const { question, answer, followUps = [], caseInformation = [] } = exchange;
+
+  const disclosedAfter = (replies: number): TranscriptTurn[] =>
+    caseInformation
+      .filter(({ afterReplies }) => afterReplies === replies)
+      .flatMap(({ request, response }) => [
+        { speaker: "candidate", kind: "information_request", text: request },
+        { speaker: "examiner", kind: "case_information", text: response },
+      ]);
+
+  return [
+    { speaker: "examiner", kind: "question", text: question },
+    ...disclosedAfter(0),
+    { speaker: "candidate", kind: "answer", text: answer },
+    ...followUps.flatMap((followUp, index): TranscriptTurn[] => [
+      { speaker: "examiner", kind: "probe", text: followUp.question },
+      ...disclosedAfter(index + 1),
+      { speaker: "candidate", kind: "answer", text: followUp.answer },
+    ]),
+    ...disclosedAfter(followUps.length + 1),
+  ];
+}
+
 function transcriptForEvaluation(exchanges: InterviewExchange[]): InterviewExchange[] {
-  return exchanges.map(({ question, answer, followUps }) => {
+  return exchanges.map(({ question, answer, followUps, caseInformation }) => {
     const probes = (followUps ?? [])
       .slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE)
       .map((followUp) => ({
-        question: clean(followUp.question, 1_200),
+        question: clean(followUp.question, 4_000),
         answer: clean(followUp.answer, 4_000),
       }))
       .filter((followUp) => followUp.question && followUp.answer);
 
     const exchange: InterviewExchange = {
-      question: clean(question, 1_200),
+      question: clean(question, 4_000),
       answer: clean(answer, 4_000),
     };
 
@@ -337,8 +414,60 @@ function transcriptForEvaluation(exchanges: InterviewExchange[]): InterviewExcha
       exchange.followUps = probes;
     }
 
+    if (caseInformation?.length) {
+      exchange.caseInformation = caseInformation.slice(0, MAX_CASE_INFORMATION_PER_EXCHANGE);
+    }
+
     return exchange;
   });
+}
+
+/** Rebuilds the evaluation in transcript order from rows matched by ID. */
+function evaluationFromProvider(
+  provider: ProviderEvaluation,
+  transcript: InterviewExchange[],
+): InterviewEvaluation {
+  const rows = new Map(provider.exchanges.map((row) => [row.id, row]));
+
+  if (rows.size !== transcript.length) {
+    throw new Error(
+      `Gemini evaluation graded ${rows.size} distinct exchanges; expected ${transcript.length}.`,
+    );
+  }
+
+  const graded = exchangeIds(transcript.length).map((id, index) => {
+    const row = rows.get(id);
+
+    if (!row) {
+      throw new Error(`Gemini evaluation did not grade exchange ${id}.`);
+    }
+
+    return { row, exchange: transcript[index] };
+  });
+
+  const failedAnExchange = graded.some(({ row }) => row.score === 1);
+
+  return {
+    // The rubric allows a pass only without a score of 1. The summary is told
+    // not to name the outcome, so this correction cannot contradict it.
+    outcome:
+      provider.outcome === "pass" && failedAnExchange ? ("borderline" as const) : provider.outcome,
+    examinerSummary: provider.examinerSummary,
+    scoreSummary: graded.map(({ row: { skillset, skill, score, rationale } }) => ({
+      skillset,
+      skill,
+      score,
+      rationale,
+    })),
+    exchanges: graded.map(({ row, exchange }) => ({
+      ...exchange,
+      feedback: row.feedback,
+      idealResponse: row.idealResponse,
+      skillset: row.skillset,
+      skill: row.skill,
+      score: row.score,
+    })),
+  };
 }
 
 export async function evaluateInterview(
@@ -347,6 +476,7 @@ export async function evaluateInterview(
   exchanges: InterviewExchange[],
   plannedQuestionCount = DEFAULT_INTERVIEW_QUESTION_COUNT,
   difficulty: InterviewDifficulty = DEFAULT_INTERVIEW_DIFFICULTY,
+  casePresentation = "",
 ): Promise<InterviewEvaluation> {
   const transcript = transcriptForEvaluation(exchanges);
   const questionCount = normalizeQuestionCount(plannedQuestionCount);
@@ -361,6 +491,8 @@ export async function evaluateInterview(
     throw new Error("GEMINI_API_KEY is not configured.");
   }
 
+  const resultSchema = providerEvaluationSchemaFor(transcript.length);
+
   const payload = await geminiGenerateContent(
     apiKey,
     {
@@ -374,12 +506,14 @@ export async function evaluateInterview(
                 : "") +
               `The configured difficulty was ${difficulty}; calibrate the expected complexity and specificity to that level while applying the same safety standard. ` +
               `Apply these ABPD-aligned practice anchors independently to every response: Score 3 means ${PRACTICE_SCORE_RUBRIC[3]} Score 2 means ${PRACTICE_SCORE_RUBRIC[2]} Score 1 means ${PRACTICE_SCORE_RUBRIC[1]} ` +
+              "casePresentation is the opening case the candidate heard. Judge every answer against that patient and against the findings disclosed so far in the transcript, including any new finding inside an examiner question. Treat an answer that ignores or contradicts a stated allergy, condition, medication, or finding as a clinical error, and never fault an answer for using a fact the case supplied. Do not hold a candidate responsible for a finding that was disclosed only after their answer. If casePresentation is empty, do not assume case facts. " +
               "Judge the whole demonstrated response: factual knowledge, application or analysis at the requested cognitive level, clinical reasoning and prioritization, communication with patients or guardians, professionalism, and whether the plan supports safe and effective care. Do not award a 3 for merely naming many facts without applying them to the generated vignette. A clinically unsafe decision or failure to recognize a material safety issue cannot receive a 3. " +
-              "An exchange may carry a followUps array: examiner probes and the candidate's replies to them, in order. Grade the exchange as a whole, including everything said in the follow-ups; content the candidate produced only after a probe is still demonstrated knowledge and must be credited. But prompted content does not show the same command as content offered unprompted. An exchange that needed a probe before the candidate committed to a position, or before a clinically essential element such as safety, consent, or follow-up appeared at all, is normally a 2 rather than a 3 even when the final content is sound. An exchange that stayed vague through every probe is at most a 2, and a 1 when what was missing was material to safe care. Answers that were complete before any probe are judged on their content alone and are not penalized for having been probed. " +
-              "For every exchange, preserve the supplied question and answer verbatim. Write feedback as concise contrastive coaching: state what the candidate did well and what clinically material content was missing for a score of 3. When probing was needed, name which elements only appeared after a probe, because volunteering them unprompted is the skill being trained. " +
+              "Each exchange is a list of turns in the order they were spoken. A probe is an examiner follow-up, and the next answer replies to it. An information_request is the candidate asking for a finding, and case_information is the examiner supplying it. Asking for a relevant finding is part of the demonstrated skill, and never a probe. Grade the exchange as a whole, including everything said after probes; content the candidate produced only after a probe is still demonstrated knowledge and must be credited. But prompted content does not show the same command as content offered unprompted. An exchange that needed a probe before the candidate committed to a position, or before a clinically essential element such as safety, consent, or follow-up appeared at all, is normally a 2 rather than a 3 even when the final content is sound. An exchange that stayed vague through every probe is at most a 2, and a 1 when what was missing was material to safe care. Answers that were complete before any probe are judged on their content alone and are not penalized for having been probed. " +
+              "Return one result for every supplied exchange, using its id exactly once, and do not repeat the transcript. Write feedback as concise contrastive coaching: state what the candidate did well and what clinically material content was missing for a score of 3. When probing was needed, name which elements only appeared after a probe, because volunteering them unprompted is the skill being trained. " +
               "Write idealResponse as a complete natural first-person answer an excellent candidate could say aloud. Use connected clinical reasoning, not bullets, headings, fragments, citations, source names, or an answer-key format. " +
+              "Write rationale as one sentence of at most 25 words that justifies the score. " +
               "Assign each exchange to the best-matching supplied competency. Scores are integers from 1 to 3. Use exactly remember, understand_apply, or analyze_evaluate for skill. " +
-              "The final outcome is only a practice summary, not an official ABPD outcome: use pass when the responses consistently support safe and effective practice with no score of 1; borderline when performance is incomplete but no critical unsafe pattern dominates; and not_yet when one or more material safety failures or repeated inaccurate responses require remediation. Do not claim this predicts ABPD certification performance or reproduce ABPD scaled scoring.",
+              "The final outcome is only a practice summary, not an official ABPD outcome: use pass when the responses consistently support safe and effective practice with no score of 1; borderline when performance is incomplete but no critical unsafe pattern dominates; and not_yet when one or more material safety failures or repeated inaccurate responses require remediation. Do not name the outcome in examinerSummary. Do not claim this predicts ABPD certification performance or reproduce ABPD scaled scoring.",
           },
         ],
       },
@@ -397,7 +531,11 @@ export async function evaluateInterview(
                   competencies: topic.competencies,
                 },
                 configuration: { questionCount, difficulty },
-                exchanges: transcript,
+                casePresentation: clean(casePresentation, 4_000),
+                exchanges: transcript.map((exchange, index) => ({
+                  id: `q${index + 1}`,
+                  turns: exchangeTurns(exchange),
+                })),
               }),
             },
           ],
@@ -406,7 +544,7 @@ export async function evaluateInterview(
       generationConfig: {
         maxOutputTokens: 8_192,
         responseMimeType: "application/json",
-        responseJsonSchema: interviewEvaluationJsonSchemaFor(transcript.length),
+        responseJsonSchema: geminiResponseSchema(resultSchema),
       },
     },
     "evaluation",
@@ -421,23 +559,7 @@ export async function evaluateInterview(
     throw new Error("Gemini evaluation returned no structured result.");
   }
 
-  const evaluation = interviewEvaluationSchema.parse(JSON.parse(text));
-
-  if (evaluation.exchanges.length !== transcript.length) {
-    throw new Error(
-      `Gemini evaluation returned ${evaluation.exchanges.length} exchanges; expected ${transcript.length}.`,
-    );
-  }
-
-  // The model never echoes the transcript back; keeping it out of the response
-  // schema saves output tokens and makes rewriting the candidate impossible.
-  for (let index = 0; index < transcript.length; index += 1) {
-    evaluation.exchanges[index].question = transcript[index].question;
-    evaluation.exchanges[index].answer = transcript[index].answer;
-    evaluation.exchanges[index].followUps = transcript[index].followUps;
-  }
-
-  return evaluation;
+  return evaluationFromProvider(resultSchema.parse(JSON.parse(text)), transcript);
 }
 
 export const interviewCheatsheetJsonSchema = geminiResponseSchema(interviewCheatsheetSchema);
@@ -473,7 +595,7 @@ export async function buildInterviewCheatsheet(
       skill: exchange.skill,
       score: exchange.score,
       feedback: exchange.feedback,
-      probesNeeded: exchange.followUps?.length ?? 0,
+      probesAsked: exchange.followUps?.length ?? 0,
       probeQuestions: (exchange.followUps ?? []).map((followUp) => followUp.question),
     })),
   };
@@ -487,7 +609,7 @@ export async function buildInterviewCheatsheet(
             text:
               "You write a one-page cheat sheet a pediatric dentistry resident reads after a practice oral-board exam and takes into the next one. This is educational study material, not patient-specific medical advice. " +
               "Write about how to construct a spoken answer, not about this vignette's clinical facts. The student will face a different case next time, so only transferable structure, sequencing, and language are worth writing down. Never restate the case, its diagnosis, or its management plan as something to memorize. " +
-              "Ground everything in the supplied performance: the scores, the feedback, and probesNeeded. probesNeeded is how many times the examiner had to probe before the answer was complete, and probeQuestions are what the examiner asked; a high count means the content was there but was not volunteered, which is a structure and habit problem the cheat sheet must target directly. " +
+              "Ground everything in the supplied performance: the scores, the feedback, and the probes. probesAsked is how many follow-ups the examiner asked, and probeQuestions are what they were. A probe is not proof of a gap, because examiners also test strong answers. Where the feedback says content appeared only after a probe, treat that as a structure and habit problem the cheat sheet must target directly. " +
               "headline is one sentence naming the single highest-value habit this student should change, stated plainly and without praise padding. " +
               "answerSpine is the reusable order of moves for answering any oral-board question aloud: commit to a position, justify it from the findings, state the plan with specifics, address safety, address the caregiver conversation, close with follow-up and what would change the plan. Adapt the wording and emphasis to what this student actually dropped. Each whatToSay is practical instruction, not an example answer about this case. " +
               "questionPatterns covers the kinds of questions this student was asked, generalized into recognizable types such as an opening assessment question, a differential question, a management-choice question, or a safety question. howToOpen is the first sentence shape that commits to an answer. mustCover lists the elements an examiner is listening for in that question type. commonPitfall is what this student actually did, stated without blame. " +
@@ -547,6 +669,14 @@ function markdownText(value: string): string {
   return value.replaceAll("|", String.raw`\|`).trim();
 }
 
+const TURN_HEADINGS = {
+  question: "Examiner",
+  answer: "Your answer",
+  probe: "Examiner follow-up",
+  information_request: "You asked",
+  case_information: "Examiner",
+} as const satisfies Record<TranscriptTurn["kind"], string>;
+
 export function buildInterviewMarkdown(report: StoredInterviewReport): string {
   const lines = [
     "# Pediatric Oral Boards Practice Report",
@@ -601,37 +731,17 @@ export function buildInterviewMarkdown(report: StoredInterviewReport): string {
   ];
 
   for (const [index, exchange] of report.evaluation.exchanges.entries()) {
-    lines.push(
-      `### Question ${index + 1}`,
-      "",
-      "**Examiner**",
-      "",
-      exchange.question,
-      "",
-      "**Your answer**",
-      "",
-      exchange.answer,
-      "",
-    );
+    lines.push(`### Question ${index + 1}`, "");
 
-    for (const followUp of exchange.followUps ?? []) {
-      lines.push(
-        "**Examiner follow-up**",
-        "",
-        followUp.question,
-        "",
-        "**Your answer**",
-        "",
-        followUp.answer,
-        "",
-      );
+    for (const turn of exchangeTurns(exchange)) {
+      lines.push(`**${TURN_HEADINGS[turn.kind]}**`, "", turn.text, "");
     }
 
     const probeCount = exchange.followUps?.length ?? 0;
 
     if (probeCount > 0) {
       lines.push(
-        `_Graded on the whole exchange. ${probeCount === 1 ? "One follow-up was" : `${probeCount} follow-ups were`} needed before this answer was complete; volunteering that content unprompted is what earns a 3._`,
+        `_Graded on the whole exchange, including ${probeCount === 1 ? "one examiner follow-up" : `${probeCount} examiner follow-ups`}. Content you offer before being asked shows the strongest command._`,
         "",
       );
     }
@@ -678,8 +788,8 @@ export function buildCheatsheetMarkdown(report: StoredInterviewReport): string {
     cheatsheet.headline,
     "",
     probedExchanges > 0
-      ? `You needed a follow-up on ${probedExchanges} of ${report.evaluation.exchanges.length} questions. The content was reachable; the habit to build is saying it without being asked.`
-      : "You answered every question without needing a follow-up. Keep that structure and push on specificity.",
+      ? `The examiner asked a follow-up on ${probedExchanges} of ${report.evaluation.exchanges.length} questions. Some follow-ups test a strong answer. Where the feedback says content came only after one, practice saying it first.`
+      : "The examiner asked no follow-ups. Keep that structure and push on specificity.",
     "",
     "### The answer spine",
     "",
@@ -736,15 +846,10 @@ export interface ReportStore {
   ): Promise<Pick<R2Object, "key"> | null | void>;
 }
 
-type StoredReportKeys = { jsonKey: string; markdownKey: string; cheatsheetKey?: string };
+type StoredReportKeys = { jsonKey: string; markdownKey: string };
 
-export async function storeInterviewReport(
-  bucket: ReportStore,
-  report: StoredInterviewReport,
-): Promise<StoredReportKeys> {
-  const keys = reportObjectKeys(report.reportId);
-
-  const metadata = {
+function reportMetadata(report: StoredInterviewReport) {
+  return {
     reportId: report.reportId,
     sessionId: report.sessionId,
     topicId: report.topic.id,
@@ -754,6 +859,25 @@ export async function storeInterviewReport(
     outcome: report.evaluation.outcome,
     schemaVersion: String(report.schemaVersion),
   };
+}
+
+export async function storeInterviewCheatsheet(
+  bucket: ReportStore,
+  report: StoredInterviewReport,
+): Promise<void> {
+  await bucket.put(reportObjectKeys(report.reportId).cheatsheet, buildCheatsheetMarkdown(report), {
+    httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+    customMetadata: reportMetadata(report),
+  });
+}
+
+export async function storeInterviewReport(
+  bucket: ReportStore,
+  report: StoredInterviewReport,
+): Promise<StoredReportKeys> {
+  const keys = reportObjectKeys(report.reportId);
+
+  const metadata = reportMetadata(report);
 
   const puts = [
     bucket.put(keys.json, JSON.stringify(report, null, 2), {
@@ -765,15 +889,6 @@ export async function storeInterviewReport(
       customMetadata: metadata,
     }),
   ];
-
-  if (report.cheatsheet) {
-    puts.push(
-      bucket.put(keys.cheatsheet, buildCheatsheetMarkdown(report), {
-        httpMetadata: { contentType: "text/markdown; charset=utf-8" },
-        customMetadata: metadata,
-      }),
-    );
-  }
 
   const writes = await Promise.allSettled(puts);
 
@@ -791,6 +906,5 @@ export async function storeInterviewReport(
   return {
     jsonKey: keys.json,
     markdownKey: keys.markdown,
-    cheatsheetKey: report.cheatsheet ? keys.cheatsheet : undefined,
   };
 }

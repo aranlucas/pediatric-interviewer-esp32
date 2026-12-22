@@ -38,7 +38,11 @@ import {
   TURN_DISPOSITION_TOOL,
 } from "@/gemini-live-protocol";
 import { openingPresentationForDisplay, questionForDisplay } from "@/interview-display";
-import { cloneInterviewExchanges, finalizeInterviewReport } from "@/interview-finalization";
+import {
+  addInterviewCheatsheet,
+  cloneInterviewExchanges,
+  finalizeInterviewReport,
+} from "@/interview-finalization";
 import { parseInterviewerDeviceMessage } from "@/interviewer-protocol";
 import {
   decodeOpeningSpeech,
@@ -458,10 +462,7 @@ describe("Pediatric oral-board interviewer", () => {
       answer,
     }));
 
-    const shortEvaluation = {
-      ...structuredClone(report.evaluation),
-      exchanges: structuredClone(report.evaluation.exchanges).slice(0, 3),
-    };
+    const shortEvaluation = providerEvaluation(report.evaluation, 3);
 
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
@@ -484,9 +485,11 @@ describe("Pediatric oral-board interviewer", () => {
       minItems: 3,
       maxItems: 3,
       items: {
-        required: ["question", "answer", "feedback", "idealResponse", "skillset", "skill", "score"],
+        // Repeating the transcript would only spend output tokens on it.
+        required: ["id", "skillset", "skill", "feedback", "idealResponse", "rationale", "score"],
         additionalProperties: false,
         properties: {
+          id: { enum: ["q1", "q2", "q3"] },
           score: { type: "integer", minimum: 1, maximum: 3 },
           skill: { enum: ["remember", "understand_apply", "analyze_evaluate"] },
         },
@@ -513,9 +516,7 @@ describe("Pediatric oral-board interviewer", () => {
       answer,
     }));
 
-    const modelEvaluation = structuredClone(report.evaluation);
-    modelEvaluation.exchanges[0].question = "Model rewrote the question.";
-    modelEvaluation.exchanges[0].answer = "Model rewrote the answer.";
+    const modelEvaluation = providerEvaluation(report.evaluation);
 
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
@@ -566,17 +567,106 @@ describe("Pediatric oral-board interviewer", () => {
       answer,
     }));
 
-    const shortEvaluation = structuredClone(report.evaluation);
-    shortEvaluation.exchanges.pop();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({
-        candidates: [{ content: { parts: [{ text: JSON.stringify(shortEvaluation) }] } }],
-      }),
-    );
-
+    const dropped = providerEvaluation(report.evaluation);
+    dropped.exchanges.pop();
+    mockEvaluation(dropped);
     await expect(
       evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
-    ).rejects.toThrow("returned 5 exchanges; expected 6");
+    ).rejects.toThrow("expected array to have exactly 6 items");
+
+    // Six rows that grade one answer twice also leave one ungraded.
+    const repeated = providerEvaluation(report.evaluation);
+    repeated.exchanges[5].id = "q1";
+    mockEvaluation(repeated);
+    await expect(
+      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+    ).rejects.toThrow("graded 5 distinct exchanges; expected 6");
+  });
+
+  it("files each grade with its own answer and derives one summary from them", async () => {
+    const graded = providerEvaluation(sampleReport().evaluation, 3);
+    graded.exchanges[0].score = 2;
+    graded.exchanges[2].rationale = "Weighed the airway first.";
+    graded.exchanges.reverse();
+    mockEvaluation(graded);
+
+    const evaluation = await evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+      { question: "One?", answer: "First." },
+      { question: "Two?", answer: "Second." },
+      { question: "Three?", answer: "Third." },
+    ]);
+
+    expect(evaluation.exchanges.map(({ answer, score }) => [answer, score])).toEqual([
+      ["First.", 2],
+      ["Second.", 3],
+      ["Third.", 3],
+    ]);
+    expect(evaluation.scoreSummary.map(({ score }) => score)).toEqual([2, 3, 3]);
+    expect(evaluation.scoreSummary[2].rationale).toBe("Weighed the airway first.");
+  });
+
+  it("never reports a pass alongside a failed answer", async () => {
+    const graded = providerEvaluation(sampleReport().evaluation, 1);
+    const transcript = [{ question: "One?", answer: "First." }];
+    mockEvaluation(graded);
+    await expect(
+      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+    ).resolves.toMatchObject({ outcome: "pass" });
+
+    graded.exchanges[0].score = 1;
+    mockEvaluation(graded);
+    await expect(
+      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+    ).resolves.toMatchObject({ outcome: "borderline" });
+
+    mockEvaluation({ ...graded, outcome: "not_yet" });
+    await expect(
+      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+    ).resolves.toMatchObject({ outcome: "not_yet" });
+  });
+
+  it("shows the grader the opening case and every turn in spoken order", async () => {
+    const fetchMock = mockEvaluation(providerEvaluation(sampleReport().evaluation, 1));
+
+    await evaluateInterview(
+      "test-gemini-key",
+      pulpTherapyTopic,
+      [
+        {
+          question: "He is now febrile. What do you do?",
+          answer: "Admit him.",
+          followUps: [{ question: "Why?", answer: "He is dehydrated." }],
+          caseInformation: [
+            { request: "Is he drinking?", response: "No.", afterReplies: 1 },
+            { request: "Any allergies?", response: "Penicillin.", afterReplies: 0 },
+          ],
+        },
+      ],
+      6,
+      "standard",
+      "Here is your case. A seven-year-old has a toothache.",
+    );
+
+    const request = parseGeminiRequest(fetchMock.mock.lastCall?.[1]?.body);
+
+    const input = z
+      .object({
+        casePresentation: z.string(),
+        exchanges: z.array(z.object({ turns: z.array(z.object({ text: z.string() })) })),
+      })
+      .parse(JSON.parse(request.contents[0].parts[0].text));
+
+    expect(input.casePresentation).toBe("Here is your case. A seven-year-old has a toothache.");
+    expect(input.exchanges[0].turns.map(({ text }) => text)).toEqual([
+      "He is now febrile. What do you do?",
+      "Any allergies?",
+      "Penicillin.",
+      "Admit him.",
+      "Why?",
+      "Is he drinking?",
+      "No.",
+      "He is dehydrated.",
+    ]);
   });
 
   it("sends examiner follow-ups to the evaluator and restores them verbatim", async () => {
@@ -594,13 +684,8 @@ describe("Pediatric oral-board interviewer", () => {
       return exchange;
     });
 
-    // The model never echoes followUps back; the runtime reattaches them.
-    const modelEvaluation = structuredClone(report.evaluation);
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({
-        candidates: [{ content: { parts: [{ text: JSON.stringify(modelEvaluation) }] } }],
-      }),
-    );
+    // The model never repeats the transcript; the runtime reattaches it.
+    mockEvaluation(providerEvaluation(report.evaluation));
 
     const evaluation = await evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript);
 
@@ -610,10 +695,15 @@ describe("Pediatric oral-board interviewer", () => {
     const requestBody = parseGeminiRequest(vi.mocked(globalThis.fetch).mock.calls[0][1]?.body);
 
     const evaluationInput = z
-      .object({ exchanges: z.array(z.object({ followUps: z.array(z.json()).optional() })) })
+      .object({ exchanges: z.array(z.object({ turns: z.array(z.object({ kind: z.string() })) })) })
       .parse(JSON.parse(requestBody.contents[0].parts[0].text));
 
-    expect(evaluationInput.exchanges[0].followUps).toHaveLength(1);
+    expect(evaluationInput.exchanges[0].turns.map(({ kind }) => kind)).toEqual([
+      "question",
+      "answer",
+      "probe",
+      "answer",
+    ]);
     // Prompted content must be credited but must not score the same as
     // content the candidate volunteered.
     expect(requestBody.systemInstruction.parts[0].text).toContain(
@@ -650,13 +740,13 @@ describe("Pediatric oral-board interviewer", () => {
       .object({
         probedExchangeCount: z.number(),
         exchanges: z.array(
-          z.object({ probesNeeded: z.number(), probeQuestions: z.array(z.string()) }),
+          z.object({ probesAsked: z.number(), probeQuestions: z.array(z.string()) }),
         ),
       })
       .parse(JSON.parse(requestBody.contents[0].parts[0].text));
 
     expect(input.probedExchangeCount).toBe(1);
-    expect(input.exchanges[0].probesNeeded).toBe(1);
+    expect(input.exchanges[0].probesAsked).toBe(1);
     expect(input.exchanges[0].probeQuestions).toEqual(["What would change that plan?"]);
     // The student sits a different case next time, so the aid must be about
     // structure rather than this vignette's clinical content.
@@ -686,7 +776,9 @@ describe("Pediatric oral-board interviewer", () => {
     const markdown = buildInterviewMarkdown(report);
     expect(markdown).toContain("**Examiner follow-up**");
     expect(markdown).toContain("What would change that plan?");
-    expect(markdown).toContain("One follow-up was");
+    expect(markdown).toContain("including one examiner follow-up");
+    // Examiners also probe complete answers, so a probe alone proves no gap.
+    expect(markdown).not.toMatch(/needed/i);
     expect(markdown.match(/^### Question /gm)).toHaveLength(6);
   });
 
@@ -789,7 +881,11 @@ describe("Pediatric oral-board interviewer", () => {
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
         Response.json({
-          candidates: [{ content: { parts: [{ text: JSON.stringify(report.evaluation) }] } }],
+          candidates: [
+            {
+              content: { parts: [{ text: JSON.stringify(providerEvaluation(report.evaluation)) }] },
+            },
+          ],
         }),
       )
       .mockResolvedValueOnce(
@@ -828,12 +924,15 @@ describe("Pediatric oral-board interviewer", () => {
     );
 
     expect(finalized.evaluation.exchanges).toHaveLength(transcript.length);
-    expect(finalized.cheatsheet?.headline).toContain("Commit");
-    expect(stored.map(({ key }) => key)).toEqual([
+    // The result is saved before the optional sheet is requested.
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+
+    const reportKeys = [
       "pediatric-oral-boards/reports/report-snapshot.json",
       "pediatric-oral-boards/reports/report-snapshot.md",
-      "pediatric-oral-boards/reports/report-snapshot-cheatsheet.md",
-    ]);
+    ];
+
+    expect(stored.map(({ key }) => key)).toEqual(reportKeys);
 
     const storedJson = z
       .object({ casePresentation: z.string() })
@@ -843,8 +942,48 @@ describe("Pediatric oral-board interviewer", () => {
     const storedMarkdown = stored.find(({ key }) => key.endsWith(".md"))?.value ?? "";
     expect(storedMarkdown).toContain("## Original case presentation");
     expect(storedMarkdown).toContain(casePresentation);
+
+    stored.length = 0;
+    const generatedAt = finalized.report.generatedAt;
+    await addInterviewCheatsheet("test-gemini-key", topic, finalized.report, bucket, retry);
+    expect(stored.map(({ key }) => key)).toEqual([
+      "pediatric-oral-boards/reports/report-snapshot-cheatsheet.md",
+      ...reportKeys,
+    ]);
+    expect(stored[2].value).toContain("## Cheat sheet: how to answer next time");
+    expect(stored[2].value).toContain(`Generated ${generatedAt}`);
   });
 });
+
+/** The evaluator's reply for the first `count` exchanges of an evaluation. */
+function providerEvaluation(
+  evaluation: StoredInterviewReport["evaluation"],
+  count = evaluation.exchanges.length,
+) {
+  return {
+    outcome: evaluation.outcome,
+    examinerSummary: evaluation.examinerSummary,
+    exchanges: evaluation.exchanges
+      .slice(0, count)
+      .map(({ skillset, skill, feedback, idealResponse, score }, index) => ({
+        id: `q${index + 1}`,
+        skillset,
+        skill,
+        feedback,
+        idealResponse,
+        rationale: "Findings were integrated into a defensible diagnosis.",
+        score,
+      })),
+  };
+}
+
+function mockEvaluation(evaluation: ReturnType<typeof providerEvaluation>) {
+  return vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(evaluation) }] } }],
+    }),
+  );
+}
 
 function sampleReport(): StoredInterviewReport {
   return {

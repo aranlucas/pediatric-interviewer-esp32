@@ -6,7 +6,7 @@ import {
   type InterviewServices,
   type LiveSession,
 } from "@/interviewer-core";
-import { finalizeInterviewReport } from "@/interview-finalization";
+import { addInterviewCheatsheet, finalizeInterviewReport } from "@/interview-finalization";
 
 export function fakeLiveSession(overrides: Partial<LiveSession> = {}) {
   return {
@@ -48,6 +48,7 @@ export function testInterviewer(
     synthesizeCloudflareSpeech: () =>
       Promise.reject(new Error("No synthetic Cloudflare speech configured")),
     finalizeInterviewReport,
+    addInterviewCheatsheet,
     ...services,
   });
 }

@@ -82,12 +82,19 @@ function audioHarness() {
   } satisfies InterviewAudioContext;
 
   const platform: InterviewAudioPlatform = { createContext: () => context, now: () => now };
-  const onAutoCommit = vi.fn();
+  const onAnswerFinished = vi.fn();
+  const onAnswerStartedChange = vi.fn();
   const onCaptureUnavailable = vi.fn();
   const send = vi.fn();
 
   const audio = new BrowserInterviewAudio(
-    { onCaptureUnavailable, onLevel: vi.fn(), onAutoCommit, onSpeakingChange: vi.fn() },
+    {
+      onCaptureUnavailable,
+      onLevel: vi.fn(),
+      onAnswerFinished,
+      onAnswerStartedChange,
+      onSpeakingChange: vi.fn(),
+    },
     platform,
   );
 
@@ -100,7 +107,8 @@ function audioHarness() {
     stream,
     context,
     acquireMedia,
-    onAutoCommit,
+    onAnswerFinished,
+    onAnswerStartedChange,
     onCaptureUnavailable,
     send,
     advance: (milliseconds: number) => {
@@ -147,14 +155,14 @@ describe("BrowserInterviewAudio microphone gating", () => {
   });
 
   it("does not submit stale speech after a long mute boundary", async () => {
-    const { audio, capture, advance, onAutoCommit } = await startedAudio();
+    const { audio, capture, advance, onAnswerFinished } = await startedAudio();
     audio.setListening(true);
     capture.emit(0.03);
     audio.setMuted(true);
     advance(10_000);
     audio.setMuted(false);
     capture.emit(0);
-    expect(onAutoCommit).not.toHaveBeenCalled();
+    expect(onAnswerFinished).not.toHaveBeenCalled();
   });
 
   it("opens the fallback path when an active microphone track ends", async () => {
@@ -236,17 +244,56 @@ describe("BrowserInterviewAudio microphone gating", () => {
   });
 
   it("commits an answer after five seconds of silence", async () => {
-    const { audio, capture, advance, onAutoCommit, track } = await startedAudio();
+    const { audio, capture, advance, onAnswerFinished, track } = await startedAudio();
     audio.setListening(true);
     capture.emit(0.03);
     advance(4_900);
     capture.emit(0);
     expect(track.enabled).toBe(true);
-    expect(onAutoCommit).not.toHaveBeenCalled();
+    expect(onAnswerFinished).not.toHaveBeenCalled();
     advance(200);
     capture.emit(0);
     expect(track.enabled).toBe(false);
-    expect(onAutoCommit).toHaveBeenCalledOnce();
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
+  });
+
+  it("submits a spoken answer once when the candidate says they are done", async () => {
+    const { audio, capture, advance, onAnswerFinished, onAnswerStartedChange, send, track } =
+      await startedAudio();
+
+    audio.setListening(true);
+    audio.finishAnswer();
+    expect(onAnswerFinished).not.toHaveBeenCalled();
+
+    capture.emit(0.03);
+    expect(onAnswerStartedChange).toHaveBeenLastCalledWith(true);
+    audio.finishAnswer();
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
+    expect(onAnswerStartedChange).toHaveBeenLastCalledWith(false);
+    expect(track.enabled).toBe(false);
+
+    advance(6_000);
+    capture.emit(0);
+    audio.finishAnswer();
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("can submit an answer that was muted after speaking, but not carry it to the next turn", async () => {
+    const { audio, capture, onAnswerFinished } = await startedAudio();
+    audio.setListening(true);
+    capture.emit(0.03);
+    audio.setMuted(true);
+    audio.finishAnswer();
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
+
+    audio.setMuted(false);
+    audio.setListening(true);
+    capture.emit(0.03);
+    audio.setListening(false);
+    audio.setListening(true);
+    audio.finishAnswer();
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
   });
 });
 
