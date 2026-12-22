@@ -56,15 +56,16 @@ export default async function ReportPage({ params, searchParams }: ReportPagePro
 
   const [report, markdown] = await Promise.all([
     getCompletedReport(env.INTERVIEW_REPORTS, reportId),
-    getReportMarkdown(env.INTERVIEW_REPORTS, reportId, kind),
+    view === "rematch" ? "" : getReportMarkdown(env.INTERVIEW_REPORTS, reportId, kind),
   ]);
 
-  if (!report || !markdown) {
+  if (!report || markdown === null) {
     notFound();
   }
 
   return (
     <ReportLibraryDetail
+      practice={view === "rematch"}
       report={report}
       markdown={markdown}
       kind={kind}

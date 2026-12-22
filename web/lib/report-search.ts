@@ -8,6 +8,7 @@ export type ReportListItem = {
   difficulty: string | null;
   topicLabel: string;
   fileCount: number;
+  canPractice?: boolean;
 };
 
 type CachedFormatter = { timezone: string; formatter: Intl.DateTimeFormat };

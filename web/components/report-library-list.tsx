@@ -83,6 +83,15 @@ export function ReportLibraryList({ reports, timezone }: ReportLibraryListProps)
                       <span className="report-id">{report.reportId}</span>
                       <span className="report-open-label">Open report</span>
                     </Link>
+                    {report.canPractice && (
+                      <Link
+                        prefetch={false}
+                        href={`/reports/${report.reportId}?view=rematch`}
+                        aria-label={`Rematch ${report.topicLabel} from ${formatReportCompletedAt(report.generatedAt, timezone)}`}
+                      >
+                        Rematch
+                      </Link>
+                    )}
                   </td>
                   <td data-label="Topic">
                     <strong>{report.topicLabel}</strong>
