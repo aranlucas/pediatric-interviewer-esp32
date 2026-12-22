@@ -1,3 +1,4 @@
+import { ReportRematch } from "./report-rematch";
 import {
   ArrowLeft,
   BookOpenText,
@@ -143,6 +144,7 @@ export function ReportLibraryIndex({ reports, timezone }: ReportLibraryIndexProp
               configuredQuestions: report.configuredQuestions,
               difficulty: report.difficulty,
               topicLabel: report.topicLabel,
+              canPractice: report.canPractice,
               fileCount: Object.values(report.artifacts).filter(Boolean).length,
             }))}
             timezone={timezone}
@@ -162,6 +164,7 @@ export function ReportLibraryIndex({ reports, timezone }: ReportLibraryIndexProp
 
 type ReportLibraryDetailProps = {
   report: CompletedReport;
+  practice: boolean;
   markdown: string;
   kind: ReportDocumentKind;
   timezone: string;
@@ -169,6 +172,7 @@ type ReportLibraryDetailProps = {
 
 export function ReportLibraryDetail({
   report,
+  practice,
   markdown,
   kind,
   timezone,
@@ -225,9 +229,17 @@ export function ReportLibraryDetail({
         </div>
         <div className="report-document-toolbar">
           <nav className="report-document-tabs" aria-label="Report documents">
-            <Link data-active={kind === "report"} href={`/reports/${report.reportId}?view=report`}>
+            <Link
+              data-active={!practice && kind === "report"}
+              href={`/reports/${report.reportId}?view=report`}
+            >
               <FileText size={17} aria-hidden="true" /> Scored report
             </Link>
+            {report.rematch && (
+              <Link data-active={practice} href={`/reports/${report.reportId}?view=rematch`}>
+                Rematch
+              </Link>
+            )}
             {report.artifacts.cheatsheet ? (
               <Link
                 data-active={kind === "cheatsheet"}
@@ -237,18 +249,30 @@ export function ReportLibraryDetail({
               </Link>
             ) : null}
           </nav>
-          <div className="report-document-downloads">
-            <a href={activeDownload}>
-              <Download size={16} aria-hidden="true" /> Download .md
-            </a>
-            <a href={`/api/report-library/${report.reportId}?kind=json`}>
-              <FileJson size={16} aria-hidden="true" /> Download JSON
-            </a>
-          </div>
+          {!practice && (
+            <div className="report-document-downloads">
+              <a href={activeDownload}>
+                <Download size={16} aria-hidden="true" /> Download .md
+              </a>
+              <a href={`/api/report-library/${report.reportId}?kind=json`}>
+                <FileJson size={16} aria-hidden="true" /> Download JSON
+              </a>
+            </div>
+          )}
         </div>
-        <article className="report-markdown">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
-        </article>
+        {practice ? (
+          report.rematch ? (
+            <ReportRematch key={report.reportId} {...report.rematch} />
+          ) : (
+            <p className="report-markdown">
+              This report lacks the case or transcript needed for a rematch.
+            </p>
+          )
+        ) : (
+          <article className="report-markdown">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+          </article>
+        )}
       </section>
     </main>
   );

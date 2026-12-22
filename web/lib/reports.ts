@@ -1,3 +1,4 @@
+import { rematchFor, type Rematch } from "./rematch";
 import { z } from "zod";
 
 import { isReportId } from "@/lib/server-auth";
@@ -31,7 +32,7 @@ export const MAX_PUBLIC_REPORTS = 200;
 
 const reportJsonSchema = z.record(z.string(), z.json());
 
-type JsonRecord = z.infer<typeof reportJsonSchema>;
+export type JsonRecord = z.infer<typeof reportJsonSchema>;
 
 type JsonValue = z.infer<ReturnType<typeof z.json>>;
 
@@ -44,6 +45,8 @@ type ReportArtifacts = {
 };
 
 export type CompletedReport = {
+  rematch?: Rematch;
+  canPractice: boolean;
   reportId: string;
   generatedAt: string;
   outcome: string;
@@ -166,6 +169,7 @@ export function summarizeStoredReport(
   const configuredQuestions = finiteNumber(configuration?.questionCount) ?? exchanges.length;
 
   return {
+    canPractice: Boolean(cleanString(report.casePresentation) && exchanges.length),
     reportId: artifacts.reportId,
     generatedAt: validDate(report.generatedAt, artifacts.lastModified),
     outcome: cleanString(evaluation?.outcome) ?? "unknown",
@@ -285,7 +289,9 @@ export async function getCompletedReport(
       artifacts.cheatsheet = `${prefix}-cheatsheet.md`;
     }
 
-    return summarizeStoredReport(await parseReportObject(jsonObject), artifacts);
+    const raw = await parseReportObject(jsonObject);
+
+    return { ...summarizeStoredReport(raw, artifacts), rematch: rematchFor(raw) };
   } catch {
     return null;
   }
