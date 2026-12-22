@@ -97,6 +97,7 @@ export function useInterviewSession({
   const statusRef = useRef<InterviewStatus>("idle");
   const serverStatusRef = useRef<InterviewStatus>("idle");
   const textComposerOpenRef = useRef(false);
+  const serverReadyRef = useRef(false);
   const stateRef = useRef<InterviewState>(EMPTY_STATE);
   const hadConnectionRef = useRef(false);
   const recoveryPendingRef = useRef(false);
@@ -107,7 +108,17 @@ export function useInterviewSession({
   const updateTextComposerOpen = useCallback((open: boolean) => {
     textComposerOpenRef.current = open;
     setTextComposerOpen(open);
-    audioRef.current?.setPaused(open);
+    audioRef.current?.setPaused(open || !serverReadyRef.current);
+  }, []);
+
+  /**
+   * A dropped socket pauses the open answer, because the server still holds it.
+   * Capture resumes on the first status after reconnecting, which says whether
+   * the server is still listening.
+   */
+  const updateServerReady = useCallback((ready: boolean) => {
+    serverReadyRef.current = ready;
+    audioRef.current?.setPaused(textComposerOpenRef.current || !ready);
   }, []);
 
   const updateStatus = useCallback(
@@ -232,6 +243,7 @@ export function useInterviewSession({
 
           updateStatus(next);
           audioRef.current?.setListening(next === "listening");
+          updateServerReady(true);
         } else if (message.type === "playback_interrupt") {
           audioRef.current?.interruptPlayback();
         } else if (message.type === "transcript" && message.role === "user") {
@@ -265,7 +277,7 @@ export function useInterviewSession({
         // The Agents SDK also sends its own protocol messages through this socket.
       }
     },
-    [updateCaption, updateStatus, updateTextComposerOpen],
+    [updateCaption, updateServerReady, updateStatus, updateTextComposerOpen],
   );
 
   const agentQuery = useMemo(() => ({ token: sessionToken }), [sessionToken]);
@@ -305,7 +317,6 @@ export function useInterviewSession({
         // A transient socket loss should not turn a live interview into a report.
         // Preserve the current status and let the Worker restore the active turn.
         setError("Connection restored. Continuing your interview…");
-        audioRef.current?.setListening(statusRef.current === "listening");
       } else {
         setError("");
       }
@@ -316,9 +327,9 @@ export function useInterviewSession({
         onRefreshSession();
       }
 
-      audioRef.current?.setListening(false);
-      audioRef.current?.interruptPlayback();
       setConnected(false);
+      updateServerReady(false);
+      audioRef.current?.interruptPlayback();
       setConnectionState(hadConnectionRef.current ? "reconnecting" : "connecting");
 
       if (pendingEndRef.current) {
@@ -380,9 +391,9 @@ export function useInterviewSession({
       }
     },
     onConnectionError: (connectionError) => {
-      audioRef.current?.interruptPlayback();
-      audioRef.current?.setListening(false);
       setConnected(false);
+      updateServerReady(false);
+      audioRef.current?.interruptPlayback();
       setConnectionState("error");
       setError(
         connectionError.reason

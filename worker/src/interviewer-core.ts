@@ -313,6 +313,8 @@ function redirectionKind(examinerSpeech: string): "unfinished" | "unrelated" | u
     : undefined;
 }
 
+type ObservedTurn = { answer: string; disposition: TurnDisposition; examinerSpeech: string };
+
 type DeferredEnd = { connection: InterviewConnection; timer: ReturnType<typeof setTimeout> };
 
 export class InterviewerCore {
@@ -386,10 +388,14 @@ export class InterviewerCore {
   providerResponseTimer?: ReturnType<typeof setTimeout>;
   candidateTurnTimer?: ReturnType<typeof setTimeout>;
   pendingProviderTurn?: PendingProviderTurn;
+  /** What a dropped connection had already heard, by the ID of the turn it interrupted. */
+  observedTurns = new Map<number, ObservedTurn>();
   turnFinalizationGeneration?: number;
   deferredTransportFailure?: DeferredTransportFailure;
   liveGeneration = 0;
   turnDisposition: TurnDisposition = "advance_skillset";
+  /** Whether the provider chose `turnDisposition`, rather than it being the default. */
+  turnClassified = false;
   awaitingToolContinuation = false;
   openingStage: OpeningStage = "complete";
   openingAudioRetryCount = 0;
@@ -811,6 +817,7 @@ export class InterviewerCore {
     this.clearProviderResponseTimer();
     this.clearCandidateTurnTimer();
     this.pendingProviderTurn = undefined;
+    this.observedTurns.clear();
   }
 
   nextProviderTurnId(): number {
@@ -1471,22 +1478,39 @@ export class InterviewerCore {
 
   /** Files an answer whose turn will not finish normally, by the same rules. */
   saveSubmittedAnswer(): void {
-    const pending = this.pendingProviderTurn;
-    // A typed answer is known in full even after a disconnect cleared the buffers.
-    const typed = pending?.kind === "candidate_text" ? pending.text : "";
-    const answer = normalizeTranscript(this.inputTranscript || typed);
+    const { answer, disposition, examinerSpeech } = this.observeSubmittedTurn();
 
-    if (!answer || this.turnDisposition === "provide_case_information") {
+    if (!answer || disposition === "provide_case_information") {
       return;
     }
 
-    const redirection = redirectionKind(normalizeTranscript(this.outputTranscript));
+    const redirection = redirectionKind(examinerSpeech);
 
     if (redirection === "unfinished") {
       this.keepUnfinishedAnswer(answer);
     } else if (!redirection) {
       this.recordAnswerToActiveQuestion(answer);
     }
+  }
+
+  /**
+   * Everything known about the submitted answer, including what was heard before
+   * a disconnect cleared the live buffers. A replay repeats the same answer, so
+   * the more complete of the two transcripts is used and they are never joined.
+   */
+  observeSubmittedTurn(): ObservedTurn {
+    const pending = this.pendingProviderTurn;
+    const before = this.observedTurns.get(pending?.id ?? 0);
+    const typed = pending?.kind === "candidate_text" ? pending.text : "";
+    const heard = normalizeTranscript(this.inputTranscript || typed);
+    const examinerSpeech = normalizeTranscript(this.outputTranscript);
+    const answered = Boolean(examinerSpeech) || this.turnClassified;
+
+    return {
+      answer: before && before.answer.length > heard.length ? before.answer : heard,
+      disposition: before && !answered ? before.disposition : this.turnDisposition,
+      examinerSpeech: before && !answered ? before.examinerSpeech : examinerSpeech,
+    };
   }
 
   onClose(connection: InterviewConnection): void {
@@ -1741,6 +1765,11 @@ export class InterviewerCore {
 
   invalidateGeminiForReconnect(reason: string): void {
     const session = this.gemini;
+
+    if (this.pendingProviderTurn && this.answerAwaitingProvider) {
+      this.observedTurns.set(this.pendingProviderTurn.id, this.observeSubmittedTurn());
+    }
+
     this.gemini = undefined;
     ++this.liveGeneration;
     this.resetLiveBuffers();
@@ -2178,6 +2207,7 @@ export class InterviewerCore {
     this.candidateActivityStarted = false;
     this.responseCompletionHandled = false;
     this.turnDisposition = "advance_skillset";
+    this.turnClassified = false;
     this.awaitingToolContinuation = false;
     this.resetOutputAudio();
   }
@@ -2367,7 +2397,15 @@ export class InterviewerCore {
   }
 
   commitAudioTurn(connection: InterviewConnection): void {
-    if (this.device?.id !== connection.id || !this.gemini || !this.candidateActivityStarted) {
+    if (this.device?.id !== connection.id) {
+      return;
+    }
+
+    if (!this.gemini || !this.candidateActivityStarted) {
+      // The answer was already submitted or discarded, for example while the
+      // client was reconnecting. Tell it where the interview is now.
+      this.sendStatus(connection, this.statusForState());
+
       return;
     }
 
@@ -2378,6 +2416,7 @@ export class InterviewerCore {
   expectCandidateResponse(): void {
     this.responseCompletionHandled = false;
     this.turnDisposition = "advance_skillset";
+    this.turnClassified = false;
     this.awaitingToolContinuation = false;
   }
 
@@ -2402,6 +2441,8 @@ export class InterviewerCore {
       this.armProviderResponseDeadline(pending);
     }
 
+    // Close the input window even if the client is not there to be told.
+    this.lastStatus = "thinking";
     this.sendStatus(connection, "thinking");
 
     return true;
@@ -2529,6 +2570,7 @@ export class InterviewerCore {
               this.pendingFollowUps.length >= MAX_FOLLOW_UPS_PER_EXCHANGE - 1;
 
             this.turnDisposition = probeCapReached ? "advance_skillset" : disposition;
+            this.turnClassified = true;
 
             if (probeCapReached) {
               this.log("info", "probe_limit_reached", {
@@ -2681,6 +2723,12 @@ export class InterviewerCore {
     this.responseCompletionHandled = true;
     const completedProviderTurn = this.pendingProviderTurn;
     const durableProgressBeforeFinalization = this.durableTurnProgressFingerprint();
+
+    if (this.answerAwaitingProvider) {
+      // A replay can be transcribed less completely than the original was.
+      this.inputTranscript = this.observeSubmittedTurn().answer;
+    }
+
     this.clearPendingProviderTurn();
     const audioDrained = this.flushOutputAudio(connection);
     this.turnFinalizationGeneration = generation;

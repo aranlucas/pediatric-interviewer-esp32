@@ -251,6 +251,28 @@ describe("interview experience lifecycle", () => {
     expect(currentTab("Topics")).toBe("page");
   });
 
+  it("pauses, but does not abandon, a spoken answer while reconnecting", async () => {
+    await renderConnectedApp();
+    const audio = activeAudio();
+    act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
+    receiveStatus("listening");
+    vi.mocked(audio.setListening).mockClear();
+
+    await act(async () => {
+      agentOptions().onClose?.(new CloseEvent("close"));
+      await Promise.resolve();
+    });
+    expect(audio.setPaused).toHaveBeenLastCalledWith(true);
+
+    act(() => agentOptions().onOpen?.(new Event("open")));
+    // The server may have submitted the answer in the meantime.
+    expect(audio.setPaused).toHaveBeenLastCalledWith(true);
+    receiveStatus("listening");
+    expect(audio.setPaused).toHaveBeenLastCalledWith(false);
+    // `false` would discard the answer that the server still has open.
+    expect(audio.setListening).not.toHaveBeenCalledWith(false);
+  });
+
   it("offers Done speaking only once the candidate has started answering", async () => {
     await renderConnectedApp();
     act(() => agentOptions().onStateUpdate?.(interviewing, "server"));

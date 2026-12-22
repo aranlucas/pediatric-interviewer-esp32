@@ -28,7 +28,8 @@ const frameSchema = z.record(z.string(), z.json());
 
 /** One interview driven only through its client and provider sockets. */
 async function startInterview(services: Partial<InterviewServices> = {}, questionCount = 3) {
-  const connect = vi.fn<InterviewServices["connect"]>().mockResolvedValue(fakeLiveSession());
+  const session = fakeLiveSession();
+  const connect = vi.fn<InterviewServices["connect"]>().mockResolvedValue(session);
   const snapshots: InterviewFinalizationSnapshot[] = [];
 
   const interviewer = testInterviewer({
@@ -115,7 +116,19 @@ async function startInterview(services: Partial<InterviewServices> = {}, questio
     await vi.advanceTimersByTimeAsync(1);
   };
 
-  return { interviewer, client, frames, snapshots, emit, send, speak, reply, answer, disconnect };
+  return {
+    interviewer,
+    client,
+    frames,
+    snapshots,
+    emit,
+    send,
+    speak,
+    reply,
+    answer,
+    disconnect,
+    session,
+  };
 }
 
 beforeEach(() => {
@@ -169,6 +182,30 @@ describe("answers the candidate gives", () => {
     await vi.advanceTimersByTimeAsync(CANDIDATE_TURN_TIMEOUT_MS);
 
     expect(frames).toContainEqual(expect.objectContaining({ action: "auto_committed" }));
+  });
+
+  it("does not reopen an answer that the limit submitted while the client was away", async () => {
+    const { interviewer, client, session, speak } = await startInterview();
+    await speak();
+    vi.spyOn(client, "send").mockImplementation(() => {
+      throw new Error("closed");
+    });
+    await vi.advanceTimersByTimeAsync(CANDIDATE_TURN_TIMEOUT_MS);
+
+    vi.mocked(session.sendRealtimeInput).mockClear();
+    const replacement: InterviewConnection = { id: "replacement", send: () => undefined };
+    interviewer.onConnect(replacement);
+    await interviewer.onMessage(replacement, Uint8Array.from([1, 0]).buffer);
+    // More audio would replace the submitted answer that is being considered.
+    expect(session.sendRealtimeInput).not.toHaveBeenCalled();
+  });
+
+  it("tells a client that submits nothing where the interview is", async () => {
+    const { frames, send } = await startInterview();
+    frames.length = 0;
+    await send({ type: "commit_turn" });
+
+    expect(frames).toEqual([{ type: "status", status: "listening" }]);
   });
 
   it("keeps a finding given partway through an answer in its place", async () => {
@@ -319,6 +356,79 @@ describe("ending while an answer is being considered", () => {
     expect(snapshots[0].exchanges.map((exchange) => exchange.answer)).toEqual([
       "I would admit him.",
     ]);
+  });
+
+  it("falls back to what was heard before a drop when the replay never finishes", async () => {
+    const { snapshots, speak, send, emit, disconnect } = await startInterview();
+    await speak();
+    await send({ type: "commit_turn" });
+    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    await disconnect();
+    await send({ type: "end_call" });
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS / 2);
+    // The replay repeats the answer from the start; it must not be appended.
+    await emit({ serverContent: { inputTranscription: { text: "I would" } } });
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS);
+
+    expect(snapshots[0].exchanges.map((exchange) => exchange.answer)).toEqual([
+      "I would admit him.",
+    ]);
+  });
+
+  it("keeps the fuller transcript when the replay is heard less completely", async () => {
+    const { interviewer, speak, send, emit, reply, disconnect } = await startInterview();
+    await speak();
+    await send({ type: "commit_turn" });
+    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    await disconnect();
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS / 2);
+    await reply("I would", "advance_skillset", "What next?");
+
+    expect(interviewer.state.exchanges.map((exchange) => exchange.answer)).toEqual([
+      "I would admit him.",
+    ]);
+  });
+
+  it("trusts the replay's classification over the one before the drop", async () => {
+    const { snapshots, speak, send, emit, disconnect } = await startInterview();
+
+    const classify = (disposition: TurnDisposition) =>
+      emit({
+        toolCall: {
+          functionCalls: [{ id: "1", name: TURN_DISPOSITION_TOOL, args: { disposition } }],
+        },
+      });
+
+    await speak();
+    await send({ type: "commit_turn" });
+    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    await classify("provide_case_information");
+    await disconnect();
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS / 2);
+    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    await classify("advance_skillset");
+    await send({ type: "end_call" });
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS);
+
+    expect(snapshots[0]?.exchanges).toHaveLength(1);
+  });
+
+  it("remembers across a drop that the examiner did not treat the speech as an answer", async () => {
+    const { interviewer, snapshots, speak, send, emit, disconnect } = await startInterview();
+    await speak();
+    await send({ type: "commit_turn" });
+    await emit({ serverContent: { inputTranscription: { text: "Did you feed the dog?" } } });
+    await emit({
+      serverContent: { outputTranscription: { text: "Please answer the clinical question." } },
+    });
+    await disconnect();
+    await send({ type: "end_call" });
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS / 2);
+    await emit({ serverContent: { inputTranscription: { text: "Did you feed the dog?" } } });
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS);
+
+    expect(snapshots).toHaveLength(0);
+    expect(interviewer.state.phase).toBe("idle");
   });
 
   it("does not grade unrelated speech that was being considered", async () => {
