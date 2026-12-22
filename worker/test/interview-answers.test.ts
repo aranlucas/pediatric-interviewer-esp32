@@ -8,6 +8,7 @@ import {
   type InterviewConnection,
   type InterviewServices,
 } from "@/interviewer-core";
+import { exchangeTurns } from "@/interview-report";
 import { TURN_DISPOSITION_TOOL, type TurnDisposition } from "@/gemini-live-protocol";
 import type { InterviewFinalizationSnapshot } from "@/interview-finalization";
 import { fakeLiveSession, testInterviewer } from "@test/interviewer-harness";
@@ -108,7 +109,13 @@ async function startInterview(services: Partial<InterviewServices> = {}, questio
   await emit({ serverContent: { outputTranscription: { text: "What would you do first?" } } });
   await emit({ serverContent: { turnComplete: true } });
 
-  return { interviewer, client, frames, snapshots, emit, send, speak, reply, answer };
+  /** The provider drops the connection; the runtime reconnects by itself. */
+  const disconnect = async () => {
+    connect.mock.calls.at(-1)?.[0].callbacks.onclose?.(new CloseEvent("close", { code: 1006 }));
+    await vi.advanceTimersByTimeAsync(1);
+  };
+
+  return { interviewer, client, frames, snapshots, emit, send, speak, reply, answer, disconnect };
 }
 
 beforeEach(() => {
@@ -146,6 +153,38 @@ describe("answers the candidate gives", () => {
     const notice = frames.findIndex((frame) => frame.action === "auto_committed");
     expect(thinking).toBeGreaterThanOrEqual(0);
     expect(notice).toBeGreaterThan(thinking);
+  });
+
+  it("keeps the 90-second limit when the client reconnects while answering", async () => {
+    const { interviewer, client, speak } = await startInterview();
+    await speak();
+    interviewer.onClose(client);
+    const frames: Array<z.infer<typeof frameSchema>> = [];
+    interviewer.onConnect({
+      id: "replacement",
+      send: (payload) => {
+        frames.push(frameSchema.parse(JSON.parse(z.string().parse(payload))));
+      },
+    });
+    await vi.advanceTimersByTimeAsync(CANDIDATE_TURN_TIMEOUT_MS);
+
+    expect(frames).toContainEqual(expect.objectContaining({ action: "auto_committed" }));
+  });
+
+  it("keeps a finding given partway through an answer in its place", async () => {
+    const { interviewer, answer } = await startInterview();
+    const unfinished = "Take your time—please continue.";
+    await answer("I would give amoxicillin and", "advance_skillset", unfinished);
+    await answer("Any allergies?", "provide_case_information", "Penicillin anaphylaxis.");
+    await answer("then I would use clindamycin.", "advance_skillset", "What next?");
+
+    expect(exchangeTurns(interviewer.state.exchanges[0]).map(({ text }) => text)).toEqual([
+      "What would you do first?",
+      "I would give amoxicillin and",
+      "Any allergies?",
+      "Penicillin anaphylaxis.",
+      "then I would use clindamycin.",
+    ]);
   });
 
   it("keeps a new finding that the examiner opens a question with", async () => {
@@ -229,8 +268,11 @@ describe("ending while an answer is being considered", () => {
     await send({ type: "end_call" });
     expect(snapshots).toHaveLength(0);
 
-    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    // The provider can still be transcribing after it finishes generating.
+    await emit({ serverContent: { inputTranscription: { text: "I would" } } });
     await emit({ serverContent: { generationComplete: true } });
+    await emit({ serverContent: { inputTranscription: { text: " admit him." } } });
+    await emit({ serverContent: { turnComplete: true } });
 
     expect(snapshots[0].exchanges).toEqual([
       { question: "What would you do first?", answer: "I would admit him." },
@@ -239,6 +281,59 @@ describe("ending while an answer is being considered", () => {
     // The next question must not reach a candidate who has stopped.
     expect(frames.map((frame) => frame.status)).not.toContain("speaking");
     expect(frames.map((frame) => frame.status)).not.toContain("listening");
+  });
+
+  it("grades a typed answer when ending during a provider reconnect", async () => {
+    const { interviewer, snapshots, send, disconnect } = await startInterview();
+    await send({ type: "candidate_text", text: "I would admit him." });
+    await disconnect();
+    await send({ type: "end_call" });
+
+    expect(snapshots[0].exchanges.map((exchange) => exchange.answer)).toEqual([
+      "I would admit him.",
+    ]);
+    expect(interviewer.state.phase).toBe("complete");
+  });
+
+  it.each([
+    ["before", true],
+    ["after", false],
+  ])("replays a spoken answer when the provider drops %s ending", async (_when, dropFirst) => {
+    const { snapshots, speak, send, disconnect, emit } = await startInterview();
+    await speak();
+    await send({ type: "commit_turn" });
+
+    if (dropFirst) {
+      await disconnect();
+      await send({ type: "end_call" });
+    } else {
+      await send({ type: "end_call" });
+      await disconnect();
+    }
+
+    expect(snapshots).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(END_SETTLE_TIMEOUT_MS / 2);
+    await emit({ serverContent: { inputTranscription: { text: "I would admit him." } } });
+    await emit({ serverContent: { turnComplete: true } });
+
+    expect(snapshots[0].exchanges.map((exchange) => exchange.answer)).toEqual([
+      "I would admit him.",
+    ]);
+  });
+
+  it("does not grade unrelated speech that was being considered", async () => {
+    const { interviewer, snapshots, speak, send, reply } = await startInterview();
+    await speak();
+    await send({ type: "commit_turn" });
+    await send({ type: "end_call" });
+    await reply(
+      "Did you feed the dog?",
+      "advance_skillset",
+      "Please answer the clinical question.",
+    );
+
+    expect(snapshots).toHaveLength(0);
+    expect(interviewer.state.phase).toBe("idle");
   });
 
   it("keeps a typed answer when the provider never replies", async () => {

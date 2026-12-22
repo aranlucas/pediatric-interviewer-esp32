@@ -48,6 +48,7 @@ export class BrowserInterviewAudio {
   private startPromise?: Promise<boolean>;
   private send?: (data: ArrayBuffer) => void;
   private listeningRequested = false;
+  private paused = false;
   private captureEnabled = false;
   private muted = false;
   private heardSpeech = false;
@@ -262,13 +263,20 @@ export class BrowserInterviewAudio {
     this.syncCaptureState();
   }
 
+  /** Stops capture, for example while typing, without giving up the open answer. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.syncCaptureState();
+  }
+
   private syncCaptureState(): void {
     const wasEnabled = this.captureEnabled;
-    this.captureEnabled = this.listeningRequested && this.playbackSources.size === 0;
+    this.captureEnabled =
+      this.listeningRequested && !this.paused && this.playbackSources.size === 0;
     this.syncMicrophoneTrack();
 
     if (this.captureEnabled && !wasEnabled) {
-      this.heardSpeech = false;
+      this.heardSpeech = this.answerStarted;
       this.commitSent = false;
       this.lastSpeechAt = this.platform.now();
     }

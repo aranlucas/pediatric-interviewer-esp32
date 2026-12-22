@@ -17,6 +17,7 @@ import {
   type ReportStore,
 } from "./interview-report";
 import type { InterviewDifficulty } from "./interview-config";
+import { workerLog } from "./log";
 
 export type InterviewFinalizationSnapshot = {
   apiKey: string;
@@ -134,8 +135,8 @@ export async function finalizeInterviewReport(
 /**
  * Adds the optional study aid to a report that is already saved. It runs after
  * the candidate has their result, so a slow or failed cheat sheet costs nothing
- * else. The standalone sheet is written before the report is updated to embed
- * it, which keeps the sheet available even if that update fails.
+ * else. The sheet is available once its own file is saved; embedding a copy in
+ * the report is best effort.
  */
 export async function addInterviewCheatsheet(
   apiKey: string,
@@ -154,7 +155,15 @@ export async function addInterviewCheatsheet(
   const complete: StoredInterviewReport = { ...report, cheatsheet };
   const storeOptions = { maxAttempts: 3, baseDelayMs: 200, maxDelayMs: 2_000 };
   await retry(() => storeInterviewCheatsheet(reports, complete), storeOptions);
-  await retry(() => storeInterviewReport(reports, complete), storeOptions);
+
+  try {
+    await retry(() => storeInterviewReport(reports, complete), storeOptions);
+  } catch (error) {
+    workerLog("error", "cheatsheet_embedding_failed", {
+      reportId: report.reportId,
+      error: String(error).slice(0, 200),
+    });
+  }
 
   return cheatsheet;
 }

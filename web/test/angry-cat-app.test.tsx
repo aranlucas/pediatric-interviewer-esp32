@@ -23,6 +23,7 @@ const { mockAudio } = vi.hoisted(() => ({
       start = vi.fn().mockResolvedValue(true);
       stop = vi.fn();
       setListening = vi.fn();
+      setPaused = vi.fn();
       setMuted = vi.fn();
       setVolume = vi.fn();
       interruptPlayback = vi.fn();
@@ -217,9 +218,12 @@ describe("interview experience lifecycle", () => {
     expect(screen.queryByRole("button", { name: "Download cheat sheet" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Topics" }));
+    const hard = screen.getByRole<HTMLInputElement>("radio", { name: "Hard" });
+    fireEvent.click(hard);
     act(() => agentOptions().onStateUpdate?.({ ...complete, cheatsheetAvailable: true }, "server"));
 
     expect(currentTab("Topics")).toBe("page");
+    expect(hard.checked).toBe(true);
     expect(screen.getByRole("button", { name: "Download cheat sheet" })).toBeDefined();
   });
 
@@ -258,6 +262,8 @@ describe("interview experience lifecycle", () => {
     const callbacks = mockAudio.mock.lastCall?.[0];
     act(() => callbacks?.onAnswerStartedChange(true));
     expect(done.disabled).toBe(false);
+    fireEvent.click(done);
+    expect(vi.spyOn(activeAudio(), "finishAnswer")).toHaveBeenCalledOnce();
     act(() => callbacks?.onAnswerFinished());
 
     expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "commit_turn" }));

@@ -142,7 +142,7 @@ export function statusCopy(status: InterviewStatus, questionCount = TOTAL_QUESTI
     case "listening":
       return {
         label: "Listening",
-        detail: "Speak naturally, then press Done speaking or pause for five seconds.",
+        detail: "Press Done speaking, or pause for five seconds.",
       };
     case "speaking":
       return { label: "Speaking", detail: "Listen to the examiner, then answer aloud." };
@@ -169,13 +169,6 @@ export function statusAfterRejectedTextAnswer(
   currentStatus: InterviewStatus,
 ): InterviewStatus {
   return currentStatus === "thinking" ? serverStatus : currentStatus;
-}
-
-export function shouldCaptureInterviewAudio(
-  status: InterviewStatus,
-  textComposerOpen: boolean,
-): boolean {
-  return status === "listening" && !textComposerOpen;
 }
 
 /** Whether ending now leaves something to grade, including an answer still being considered. */

@@ -279,6 +279,29 @@ describe("BrowserInterviewAudio microphone gating", () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it("never captures while paused for typing, and keeps the answer already started", async () => {
+    const { audio, capture, advance, onAnswerFinished, onAnswerStartedChange, send, track } =
+      await startedAudio();
+
+    audio.setListening(true);
+    capture.emit(0.03);
+    audio.setPaused(true);
+    expect(track.enabled).toBe(false);
+    capture.emit(0.03);
+    expect(send).toHaveBeenCalledOnce();
+
+    audio.setListening(true);
+    expect(track.enabled).toBe(false);
+    audio.setPaused(false);
+    expect(track.enabled).toBe(true);
+    expect(onAnswerStartedChange).toHaveBeenLastCalledWith(true);
+
+    // Silence still completes the resumed answer.
+    advance(5_100);
+    capture.emit(0);
+    expect(onAnswerFinished).toHaveBeenCalledOnce();
+  });
+
   it("can submit an answer that was muted after speaking, but not carry it to the next turn", async () => {
     const { audio, capture, onAnswerFinished } = await startedAudio();
     audio.setListening(true);

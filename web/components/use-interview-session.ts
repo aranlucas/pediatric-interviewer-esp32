@@ -15,7 +15,6 @@ import {
   type InterviewState,
   type InterviewStatus,
   questionCountForSelection,
-  shouldCaptureInterviewAudio,
   statusAfterRejectedTextAnswer,
   type TopicId,
   TOTAL_QUESTIONS,
@@ -108,7 +107,7 @@ export function useInterviewSession({
   const updateTextComposerOpen = useCallback((open: boolean) => {
     textComposerOpenRef.current = open;
     setTextComposerOpen(open);
-    audioRef.current?.setListening(shouldCaptureInterviewAudio(statusRef.current, open));
+    audioRef.current?.setPaused(open);
   }, []);
 
   const updateStatus = useCallback(
@@ -232,9 +231,7 @@ export function useInterviewSession({
           }
 
           updateStatus(next);
-          audioRef.current?.setListening(
-            shouldCaptureInterviewAudio(next, textComposerOpenRef.current),
-          );
+          audioRef.current?.setListening(next === "listening");
         } else if (message.type === "playback_interrupt") {
           audioRef.current?.interruptPlayback();
         } else if (message.type === "transcript" && message.role === "user") {
@@ -260,6 +257,7 @@ export function useInterviewSession({
           const next = statusAfterRejectedTextAnswer(serverStatusRef.current, statusRef.current);
 
           updateStatus(next);
+          audioRef.current?.setListening(next === "listening");
           updateTextComposerOpen(true);
           setError("The typed answer arrived outside the listening window. Please try again.");
         }
@@ -307,9 +305,7 @@ export function useInterviewSession({
         // A transient socket loss should not turn a live interview into a report.
         // Preserve the current status and let the Worker restore the active turn.
         setError("Connection restored. Continuing your interview…");
-        audioRef.current?.setListening(
-          shouldCaptureInterviewAudio(statusRef.current, textComposerOpenRef.current),
-        );
+        audioRef.current?.setListening(statusRef.current === "listening");
       } else {
         setError("");
       }
@@ -339,12 +335,19 @@ export function useInterviewSession({
     },
     onMessage: handleMessage,
     onStateUpdate: (next) => {
-      const newReview =
-        next.phase === "complete" &&
-        (stateRef.current.phase !== "complete" || stateRef.current.reportId !== next.reportId);
-
+      const previous = stateRef.current;
       stateRef.current = next;
       setState(next);
+
+      // A finished review only gains its cheat sheet. The candidate may already
+      // be setting up, or starting, their next interview.
+      if (
+        previous.phase === "complete" &&
+        next.phase === "complete" &&
+        previous.reportId === next.reportId
+      ) {
+        return;
+      }
 
       if (next.phase !== "idle") {
         setSelectedTopics(next.topicIds?.length ? next.topicIds : [next.topicId]);
@@ -355,12 +358,7 @@ export function useInterviewSession({
       if (next.phase === "complete") {
         recoveryPendingRef.current = false;
         updateStatus("complete");
-
-        // Later updates, such as the cheat sheet becoming available, must not
-        // pull the candidate back from another view.
-        if (newReview) {
-          setView("review");
-        }
+        setView("review");
       } else if (next.phase === "evaluating") {
         updateStatus("evaluating");
       } else if (next.phase === "evaluation_failed") {
@@ -601,8 +599,6 @@ export function useInterviewSession({
       if (!text || statusRef.current !== "listening") {
         return;
       }
-
-      audioRef.current?.setListening(false);
 
       if (!sendJson({ type: "candidate_text", text })) {
         setError("The interviewer connection is not ready. Please retry your answer.");

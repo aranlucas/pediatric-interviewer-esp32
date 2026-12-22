@@ -299,6 +299,20 @@ export function initialInterviewState(): PediatricInterviewerState {
 }
 
 /** Internal lifecycle engine. Platform ownership remains in the Durable Object adapter. */
+/**
+ * The examiner's two fixed redirections. An unfinished answer is part of the one
+ * that follows it; unrelated speech is not an answer at all.
+ */
+function redirectionKind(examinerSpeech: string): "unfinished" | "unrelated" | undefined {
+  if (/^take your time\s*[—-]?\s*please continue[.!]?$/i.test(examinerSpeech)) {
+    return "unfinished";
+  }
+
+  return /^please answer the clinical question[.!]?$/i.test(examinerSpeech)
+    ? "unrelated"
+    : undefined;
+}
+
 type DeferredEnd = { connection: InterviewConnection; timer: ReturnType<typeof setTimeout> };
 
 export class InterviewerCore {
@@ -836,6 +850,7 @@ export class InterviewerCore {
     return pending;
   }
 
+  /** Bound to the answer, not the client, so a reconnected client keeps the limit. */
   armCandidateTurnDeadline(
     pending: CandidateAudioTurn,
     connection: InterviewConnection,
@@ -848,19 +863,20 @@ export class InterviewerCore {
       if (
         this.pendingProviderTurn?.id !== pending.id ||
         generation !== this.liveGeneration ||
-        this.device?.id !== connection.id ||
         !this.candidateActivityStarted ||
         this.state.phase !== "interviewing"
       ) {
         return;
       }
 
-      if (!this.submitCandidateAudio(connection, "candidate_turn_timeout")) {
+      const target = this.device ?? connection;
+
+      if (!this.submitCandidateAudio(target, "candidate_turn_timeout")) {
         return;
       }
 
       // Sent after the status, because clients clear their notice on a status.
-      this.sendJSON(connection, {
+      this.sendJSON(target, {
         type: "turn_recovery",
         action: "auto_committed",
         message: "The 90-second answer limit was reached, so your answer was submitted.",
@@ -1163,8 +1179,9 @@ export class InterviewerCore {
       return;
     }
 
-    // Nothing is left to reconnect for once the candidate has ended.
-    if (this.deferredEnd) {
+    // Once the candidate has ended, reconnecting is only worthwhile to replay an
+    // answer that has not been heard back yet. The settle timer still bounds it.
+    if (this.deferredEnd && !this.awaitingReplayableSpeech) {
       this.settleDeferredEnd();
 
       return;
@@ -1396,9 +1413,20 @@ export class InterviewerCore {
 
     return (
       this.state.phase === "interviewing" &&
-      Boolean(this.gemini) &&
       (pending?.kind === "candidate_text" ||
         (pending?.kind === "candidate_audio" && pending.committed))
+    );
+  }
+
+  /** A submitted spoken answer exists only as audio that can be sent again. */
+  get awaitingReplayableSpeech(): boolean {
+    const pending = this.pendingProviderTurn;
+
+    return (
+      pending?.kind === "candidate_audio" &&
+      pending.committed &&
+      pending.replayable &&
+      !this.inputTranscript
     );
   }
 
@@ -1414,6 +1442,11 @@ export class InterviewerCore {
       connection,
       timer: setTimeout(() => this.settleDeferredEnd(), END_SETTLE_TIMEOUT_MS),
     };
+
+    // While reconnecting, a typed answer is already complete.
+    if (!this.gemini && !this.awaitingReplayableSpeech) {
+      this.settleDeferredEnd();
+    }
   }
 
   clearDeferredEnd(): void {
@@ -1429,16 +1462,31 @@ export class InterviewerCore {
     }
 
     this.clearDeferredEnd();
-    const answer = normalizeTranscript(this.inputTranscript);
-
-    if (answer && this.turnDisposition !== "provide_case_information") {
-      this.recordAnswerToActiveQuestion(answer);
-    }
-
+    this.saveSubmittedAnswer();
     this.runProtected(
       () => this.endInterview(this.device ?? deferred.connection),
       "deferred_end_failed",
     );
+  }
+
+  /** Files an answer whose turn will not finish normally, by the same rules. */
+  saveSubmittedAnswer(): void {
+    const pending = this.pendingProviderTurn;
+    // A typed answer is known in full even after a disconnect cleared the buffers.
+    const typed = pending?.kind === "candidate_text" ? pending.text : "";
+    const answer = normalizeTranscript(this.inputTranscript || typed);
+
+    if (!answer || this.turnDisposition === "provide_case_information") {
+      return;
+    }
+
+    const redirection = redirectionKind(normalizeTranscript(this.outputTranscript));
+
+    if (redirection === "unfinished") {
+      this.keepUnfinishedAnswer(answer);
+    } else if (!redirection) {
+      this.recordAnswerToActiveQuestion(answer);
+    }
   }
 
   onClose(connection: InterviewConnection): void {
@@ -1874,6 +1922,11 @@ export class InterviewerCore {
   finalizeAfterLiveFailure(connection: InterviewConnection | undefined, reason: string): void {
     this.cancelReconnectTask();
     const target = this.device ?? connection ?? this.detachedConnection("live-failure");
+
+    if (this.answerAwaitingProvider) {
+      this.saveSubmittedAnswer();
+    }
+
     this.closeGeminiSession(reason, true);
 
     if (this.state.phase === "interviewing" && this.hasSavedCandidateWork) {
@@ -2600,8 +2653,11 @@ export class InterviewerCore {
       return;
     }
 
-    if (responseComplete && this.deferredEnd) {
-      this.settleDeferredEnd();
+    if (this.deferredEnd) {
+      // The rest of the answer's transcript can follow `generationComplete`.
+      if (shouldEndTurn(content)) {
+        this.settleDeferredEnd();
+      }
 
       return;
     }
@@ -3192,16 +3248,11 @@ export class InterviewerCore {
       return;
     }
 
-    if (
-      /^(?:take your time\s*[—-]?\s*please continue|please answer the clinical question)[.!]?$/i.test(
-        examinerSpeech,
-      )
-    ) {
-      // An unfinished answer is part of the one that follows it. Unrelated
-      // speech, the other redirection, is not.
-      if (/^take your time/i.test(examinerSpeech)) {
-        this.pendingPartialAnswer = this.withPartialAnswer(answer);
-        this.persistPendingExchange();
+    const redirection = redirectionKind(examinerSpeech);
+
+    if (redirection) {
+      if (redirection === "unfinished") {
+        this.keepUnfinishedAnswer(answer);
       }
 
       this.sendStatus(connection, "listening");
@@ -3330,6 +3381,11 @@ export class InterviewerCore {
     this.persistPendingExchange();
   }
 
+  keepUnfinishedAnswer(answer: string): void {
+    this.pendingPartialAnswer = this.withPartialAnswer(answer);
+    this.persistPendingExchange();
+  }
+
   /** Joins an unfinished answer to the words that completed it. */
   withPartialAnswer(latest: string): string {
     return normalizeTranscript(`${this.pendingPartialAnswer} ${latest}`);
@@ -3356,11 +3412,17 @@ export class InterviewerCore {
       return;
     }
 
-    this.pendingCaseInformation.push({
+    const disclosure: CaseInformation = {
       request: request.slice(0, 1_200),
       response: response.slice(0, 1_200),
       afterReplies: this.pendingQuestion ? this.pendingFollowUps.length + 1 : 0,
-    });
+    };
+
+    if (this.pendingPartialAnswer) {
+      disclosure.afterCharacters = this.pendingPartialAnswer.length;
+    }
+
+    this.pendingCaseInformation.push(disclosure);
     this.persistPendingExchange();
   }
 

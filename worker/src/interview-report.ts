@@ -86,6 +86,8 @@ export const caseInformationSchema = z.object({
     .int()
     .min(0)
     .max(MAX_FOLLOW_UPS_PER_EXCHANGE + 1),
+  /** How much of the next reply had been given, when it was still unfinished. */
+  afterCharacters: z.number().int().min(1).optional(),
 });
 
 export const interviewExchangeSchema = z.object({
@@ -374,24 +376,44 @@ type TranscriptTurn = {
 export function exchangeTurns(exchange: InterviewExchange): TranscriptTurn[] {
   const { question, answer, followUps = [], caseInformation = [] } = exchange;
 
-  const disclosedAfter = (replies: number): TranscriptTurn[] =>
-    caseInformation
-      .filter(({ afterReplies }) => afterReplies === replies)
-      .flatMap(({ request, response }) => [
-        { speaker: "candidate", kind: "information_request", text: request },
-        { speaker: "examiner", kind: "case_information", text: response },
-      ]);
+  // A finding can arrive partway through a reply. What was said before it must
+  // stay before it, or the candidate is judged on a finding they did not have.
+  const replyTurns = (index: number, reply: string): TranscriptTurn[] => {
+    const turns: TranscriptTurn[] = [];
+    let spoken = 0;
+
+    const speakUntil = (end: number): void => {
+      const text = reply.slice(spoken, end).trim();
+      spoken = Math.max(spoken, end);
+
+      if (text) {
+        turns.push({ speaker: "candidate", kind: "answer", text });
+      }
+    };
+
+    for (const { request, response, afterReplies, afterCharacters = 0 } of caseInformation) {
+      if (afterReplies === index) {
+        speakUntil(afterCharacters);
+        turns.push(
+          { speaker: "candidate", kind: "information_request", text: request },
+          { speaker: "examiner", kind: "case_information", text: response },
+        );
+      }
+    }
+
+    speakUntil(reply.length);
+
+    return turns;
+  };
 
   return [
     { speaker: "examiner", kind: "question", text: question },
-    ...disclosedAfter(0),
-    { speaker: "candidate", kind: "answer", text: answer },
+    ...replyTurns(0, answer),
     ...followUps.flatMap((followUp, index): TranscriptTurn[] => [
       { speaker: "examiner", kind: "probe", text: followUp.question },
-      ...disclosedAfter(index + 1),
-      { speaker: "candidate", kind: "answer", text: followUp.answer },
+      ...replyTurns(index + 1, followUp.answer),
     ]),
-    ...disclosedAfter(followUps.length + 1),
+    ...replyTurns(followUps.length + 1, ""),
   ];
 }
 
