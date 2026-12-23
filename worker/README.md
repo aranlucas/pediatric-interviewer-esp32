@@ -94,6 +94,9 @@ The bucket's `pediatric-oral-boards/reports/` prefix remains private. Reports
 are not published automatically; the web service has a separate, disabled-by-default
 [curated collection](../web/README.md#publishing-a-reviewed-report-collection).
 
+For failed Gemini report requests, `gemini_http_error` records the operation and
+HTTP status. The Worker discards the response body without logging its contents.
+
 ## Recover an interrupted report
 
 Recovery evaluates already-saved answers without starting a new interview.
