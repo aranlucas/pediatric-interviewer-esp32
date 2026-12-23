@@ -60,3 +60,27 @@ test("the built Worker enforces session and report boundaries", async ({ app }) 
   expect(reports.headers.get("content-security-policy")).toContain("ws://127.0.0.1:8787");
   await reports.body?.cancel();
 });
+
+test("a typed interview recovers its review after a socket restart", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const room = "web-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  let sessions = 0;
+  await browser.route("**/api/session*", async (route) => {
+    sessions += 1;
+    await route.fulfill({
+      json: { room, token: `fixture-session-${sessions}`, expiresAt: Date.now() + 120_000 },
+    });
+  });
+  await app.open("/");
+  await screen.getByRole("button", "Start 6-question interview").click();
+  await expect(screen.getByRole("heading", "How would you introduce the visit?")).toBeVisible();
+  await screen.getByRole("textbox", "Type your answer").fill("I would ask about their interests.");
+  await screen.getByRole("button", "Send answer").click();
+  await expect(screen.getByRole("complementary", "Interview review")).toContainText(
+    "Reviewed answer: I would ask about their interests.",
+  );
+  expect(sessions).toBe(2);
+});

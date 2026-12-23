@@ -1,8 +1,10 @@
+import { scriptedInterview } from "./worker/test/scripted-interview";
 import type { E2EConfig } from "e2e";
 import { web } from "@e2e-dev/web";
 
 export default {
   tests: "e2e/**/*.e2e.ts",
+  services: { interviewer: { start: scriptedInterview } },
   targets: [
     {
       engine: web({ viewport: { width: 1440, height: 1000 } }),

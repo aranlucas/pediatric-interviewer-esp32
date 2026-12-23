@@ -51,3 +51,33 @@ it("does not invent a vignette for legacy or incomplete reports", () => {
   ).toBeUndefined();
   expect(rematchFor({ casePresentation: "Case", evaluation: { exchanges: [] } })).toBeUndefined();
 });
+
+it("starts at a chosen reviewed prompt with a fresh draft and the matching comparison", () => {
+  const practice = rematchFor({
+    casePresentation: "Same case",
+    evaluation: {
+      exchanges: [
+        { question: "First prompt", answer: "First attempt" },
+        { question: "Second prompt", answer: "Second attempt", feedback: "Explain your choice" },
+      ],
+    },
+  });
+
+  if (!practice) {
+    throw new Error("Expected a playable case");
+  }
+
+  render(<ReportRematch {...practice} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Unfinished draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Choose a prompt" }));
+  expect(screen.getByRole("list").textContent).toContain("Explain your choice");
+  expect(screen.queryByText("Second attempt")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Practice prompt 2" }));
+  expect(screen.getByRole("heading", { name: "Second prompt" })).toBeTruthy();
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "A new explanation" } });
+  fireEvent.click(screen.getByText("Compare answers"));
+  expect(screen.getByText("Second attempt")).toBeTruthy();
+  expect(screen.getByText("Explain your choice")).toBeTruthy();
+});

@@ -4,6 +4,18 @@ Firmware targets the Waveshare ESP32-S3-Touch-LCD-3.5B. Use the
 [README](README.md) for setup and the [Wokwi guide](simulator/wokwi/README.md)
 when hardware is unavailable; simulator success does not validate the physical board.
 
+## Local verification
+
+After `pnpm install --frozen-lockfile` (Node 26) and `make setup` (Arduino CLI),
+run `CI=1 make ci ci-e2e verify-firmware` sequentially. Allow about four minutes
+with cached dependencies on macOS. `ci` checks web and Worker code and dry runs
+deployments. `ci-e2e` uses headless Chromium on loopback ports 3000 and 8787.
+`verify-firmware` runs `format-check`, `test-host` (C++17 with ArduinoJson),
+`simulator-config-check`, `compile`,
+`compile-simulator` and `compile-simulator-integration` (clang-format, jq, Ruby).
+No board, secrets or Wokwi token required. This excludes hardware, Wokwi runtime,
+live providers and real deployments.
+
 ## Scripts: native first
 
 Before adding a script or a package command that invokes one, use the first viable rung:

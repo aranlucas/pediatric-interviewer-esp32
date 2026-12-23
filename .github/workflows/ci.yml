@@ -92,5 +92,5 @@ jobs:
         with:
           path: ~/.arduino15
           key: arduino-${{ runner.os }}-${{ hashFiles('firmware/*/sketch.yaml') }}
-      - run: arduino-cli core update-index
-      - run: make compile PROFILE=waveshare-3.5b
+      - run: make setup
+      - run: make verify-firmware
