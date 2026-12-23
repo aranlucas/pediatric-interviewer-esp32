@@ -50,6 +50,7 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
 
   e2e:
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -78,6 +79,7 @@ jobs:
           retention-days: 7
 
   firmware:
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
