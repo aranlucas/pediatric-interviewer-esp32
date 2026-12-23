@@ -20,7 +20,7 @@
     "build:worker": "pnpm build"
   },
   "dependencies": {
-    "agents": "^0.37.1",
+    "agents": "^0.38.0",
     "better-auth": "~1.7.31",
     "jose": "^6.3.1",
     "lucide-react": "^1.95.0",
