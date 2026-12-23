@@ -138,6 +138,23 @@ describe("Pediatric oral-board interviewer", () => {
     );
   });
 
+  it.each([
+    [503, "0", "HTTP 503"],
+    [200, "2400001", "oversized audio"],
+  ] as const)("cancels unread speech on %s with length %s", async (status, length, error) => {
+    const cancel = vi.fn().mockRejectedValue(new Error("cleanup failed"));
+
+    const response = new Response(new ReadableStream<Uint8Array>({ cancel }), {
+      status,
+      headers: { "Content-Length": length },
+    });
+
+    const run = vi.fn().mockResolvedValue(response);
+
+    await expect(synthesizeCloudflareSpeech({ run }, "Synthetic speech")).rejects.toThrow(error);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("rejects malformed Cloudflare PCM before device playback", async () => {
     const run = vi.fn().mockResolvedValue(new Response(Uint8Array.from([1, 2, 3])));
 
