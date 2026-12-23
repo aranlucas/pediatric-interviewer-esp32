@@ -17,7 +17,7 @@ const env = {
   },
 };
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => ({ env }) }));
+vi.mock("@/lib/worker-context", () => ({ workerContext: () => ({ env }) }));
 
 const origin = "https://test.example";
 const id = "a".repeat(64);

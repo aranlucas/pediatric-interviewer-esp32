@@ -1,11 +1,16 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, defineWorker } from "cf/config";
 
 export default defineConfig({
-  worker: {
+  worker: defineWorker({
     name: "angry-cat-oral-boards",
+    entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-08-15",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
-    entrypoint: ".open-next/worker.js",
+    assets: {
+      htmlHandling: "none",
+      notFoundHandling: "none",
+      runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
+    },
     observability: {
       enabled: true,
       headSamplingRate: 1,
@@ -38,5 +43,5 @@ export default defineConfig({
       }),
       ASSETS: bindings.assets(),
     },
-  },
+  }),
 });

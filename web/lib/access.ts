@@ -1,9 +1,9 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { workerContext } from "@/lib/worker-context";
 import { authorize, authorizedSession } from "./auth";
 
 export async function principal(headers: Headers) {
   try {
-    const { env } = await getCloudflareContext({ async: true });
+    const { env } = await workerContext();
 
     return await authorize(env, headers);
   } catch {
@@ -31,7 +31,7 @@ export function isDenied(value: string | number): value is number {
 
 export async function socketSession(headers: Headers) {
   try {
-    const { env } = await getCloudflareContext({ async: true });
+    const { env } = await workerContext();
 
     return await authorizedSession(env, headers);
   } catch {

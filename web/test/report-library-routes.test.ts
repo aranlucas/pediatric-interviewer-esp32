@@ -12,14 +12,14 @@ import { createReportDownloadHandler, type ReportDownloadEnv } from "@/lib/repor
 
 type RouteEnvironment = { env: ReportDownloadEnv };
 
-const getCloudflareContext = vi.fn<() => Promise<RouteEnvironment>>();
+const workerContext = vi.fn<() => Promise<RouteEnvironment>>();
 
-const downloadReport = createReportDownloadHandler(async () => (await getCloudflareContext()).env);
+const downloadReport = createReportDownloadHandler(async () => (await workerContext()).env);
 
 const REPORT_ID = "01234567-89ab-4cde-8123-0123456789ab";
 
 beforeEach(() => {
-  getCloudflareContext.mockReset();
+  workerContext.mockReset();
 });
 
 describe("report library downloads", () => {
@@ -28,7 +28,7 @@ describe("report library downloads", () => {
       body: new Response("# Public report").body,
     });
 
-    getCloudflareContext.mockResolvedValue({
+    workerContext.mockResolvedValue({
       env: {
         OPERATOR_SUBS: "operator",
         INTERVIEW_REPORTS: { get },
@@ -61,7 +61,7 @@ describe("report library downloads", () => {
       text: () => Promise.resolve(body),
     });
 
-    getCloudflareContext.mockResolvedValue({
+    workerContext.mockResolvedValue({
       env: {
         OPERATOR_SUBS: "operator",
         INTERVIEW_REPORTS: { get },
@@ -84,7 +84,7 @@ describe("report library downloads", () => {
 
   it("returns not found for a missing public artifact", async () => {
     const get = vi.fn().mockResolvedValue(null);
-    getCloudflareContext.mockResolvedValue({
+    workerContext.mockResolvedValue({
       env: {
         OPERATOR_SUBS: "operator",
         INTERVIEW_REPORTS: { get },
@@ -103,7 +103,7 @@ describe("report library downloads", () => {
 
   it("does not read the bucket while public reports are disabled", async () => {
     const get = vi.fn();
-    getCloudflareContext.mockResolvedValue({
+    workerContext.mockResolvedValue({
       env: {
         OPERATOR_SUBS: "operator",
         INTERVIEW_REPORTS: { get },
@@ -131,12 +131,12 @@ it.each([401, 403, 503] as const)("rejects library access before R2 (%i)", async
       )
     ).status,
   ).toBe(status);
-  expect(getCloudflareContext).not.toHaveBeenCalled();
+  expect(workerContext).not.toHaveBeenCalled();
 });
 
 vi.mock("next/headers", () => ({ headers: () => new Headers() }));
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => getCloudflareContext() }));
+vi.mock("@/lib/worker-context", () => ({ workerContext: () => workerContext() }));
 
 it.each([401, 403, 503] as const)(
   "keeps both library pages away from storage on denial (%i)",
@@ -149,13 +149,13 @@ it.each([401, 403, 503] as const)(
       params: Promise.resolve({ reportId: REPORT_ID }),
       searchParams: Promise.resolve({}),
     });
-    expect(getCloudflareContext).not.toHaveBeenCalled();
+    expect(workerContext).not.toHaveBeenCalled();
   },
 );
 
 it("denies ordinary interviewers on all curated routes", async () => {
   const get = vi.fn();
-  getCloudflareContext.mockResolvedValue({
+  workerContext.mockResolvedValue({
     env: { OPERATOR_SUBS: "admin", INTERVIEW_REPORTS: { get }, REPORT_LIBRARY_ENABLED: "true" },
   });
   const { default: index } = await import("@/app/reports/page");

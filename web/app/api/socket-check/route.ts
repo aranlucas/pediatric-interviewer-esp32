@@ -1,11 +1,11 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { workerContext } from "@/lib/worker-context";
 import { sessionActive } from "@/lib/auth";
 import { verifyAccessToken } from "@/lib/server-auth";
 
 // The interviewer enforces ticket expiry at upgrade. Thereafter this signed
 // reference identifies a live local session only and grants no room access.
 export async function POST(request: Request) {
-  const { env } = await getCloudflareContext({ async: true });
+  const { env } = await workerContext();
 
   const ticket = await verifyAccessToken(
     request.headers.get("X-Interview-Ticket"),

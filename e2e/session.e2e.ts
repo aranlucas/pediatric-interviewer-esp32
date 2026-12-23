@@ -39,3 +39,24 @@ test("secure setup failure can be retried into a configurable interview", async 
   await screen.getByRole("link", "Back to the interviewer").click();
   await expect(screen.getByRole("complementary", "Study topics")).toBeVisible();
 });
+
+test("the built Worker enforces session and report boundaries", async ({ app }) => {
+  const session = await fetch(`${app.baseUrl}/api/session`, {
+    method: "POST",
+    headers: { Origin: "https://other.example" },
+  });
+
+  expect(session.status).toBe(403);
+  expect(await session.json()).toEqual({ error: "origin_not_allowed" });
+
+  const socket = await fetch(`${app.baseUrl}/api/socket-check`, { method: "POST" });
+  expect(socket.status).toBe(401);
+  expect(socket.headers.get("cache-control")).toContain("no-store");
+
+  const reports = await fetch(`${app.baseUrl}/reports`);
+  expect(reports.status).toBe(200);
+  expect(reports.headers.get("cache-control")).toContain("no-store");
+  expect(reports.headers.get("x-frame-options")).toBe("DENY");
+  expect(reports.headers.get("content-security-policy")).toContain("ws://127.0.0.1:8787");
+  await reports.body?.cancel();
+});
