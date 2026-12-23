@@ -1,4 +1,4 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { workerContext } from "@/lib/worker-context";
 import { isDenied, principal, denied } from "@/lib/access";
 import { createAccessToken, isReportId } from "@/lib/server-auth";
 
@@ -9,7 +9,7 @@ async function handle(request: Request) {
     return denied(user);
   }
 
-  const { env } = await getCloudflareContext({ async: true });
+  const { env } = await workerContext();
 
   if (!env.OPERATOR_SUBS?.split(",").some((sub) => sub.trim() === user)) {
     return denied(403);

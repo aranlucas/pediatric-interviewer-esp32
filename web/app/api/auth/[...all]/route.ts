@@ -1,4 +1,4 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { workerContext } from "@/lib/worker-context";
 import { createAuth } from "@/lib/auth";
 import { denied } from "@/lib/access";
 
@@ -15,7 +15,7 @@ async function handle(request: Request) {
   }
 
   try {
-    const { env } = await getCloudflareContext({ async: true });
+    const { env } = await workerContext();
 
     return await createAuth(env, !logout).handler(request);
   } catch {

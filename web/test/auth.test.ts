@@ -31,7 +31,7 @@ const config = {
   INTERVIEWER_SUBS: "other, operator",
 };
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => ({ env: config }) }));
+vi.mock("@/lib/worker-context", () => ({ workerContext: () => ({ env: config }) }));
 
 function cookies(response: Response) {
   return response.headers

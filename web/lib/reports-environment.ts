@@ -1,10 +1,10 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { workerContext } from "@/lib/worker-context";
 
 import { reportDateFormatter } from "./report-search";
 
 export const DEFAULT_REPORTS_TIMEZONE = "America/Los_Angeles";
 
-export type ReportsEnv = CloudflareEnv & {
+export type ReportsEnv = Cloudflare.Env & {
   INTERVIEW_REPORTS?: R2Bucket;
   REPORT_LIBRARY_ENABLED?: string;
   REPORTS_TIMEZONE?: string;
@@ -12,7 +12,7 @@ export type ReportsEnv = CloudflareEnv & {
 
 export async function reportsEnvironment(): Promise<ReportsEnv | null> {
   try {
-    const { env } = await getCloudflareContext({ async: true });
+    const { env } = await workerContext();
 
     return env;
   } catch {

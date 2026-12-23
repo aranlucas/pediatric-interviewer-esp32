@@ -57,7 +57,6 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  reactStrictMode: true,
   poweredByHeader: false,
   headers() {
     return Promise.resolve([{ source: "/(.*)", headers: securityHeaders }]);
@@ -65,10 +64,3 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
-
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-import { prepareOpenNextConfig } from "./tools/opennext-config.ts";
-
-if (process.env.NODE_ENV === "development") {
-  await initOpenNextCloudflareForDev({ configPath: await prepareOpenNextConfig() });
-}

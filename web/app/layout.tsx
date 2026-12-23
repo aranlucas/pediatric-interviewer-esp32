@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import type { Metadata, Viewport } from "next";
 import { DM_Sans, Manrope } from "next/font/google";
 
@@ -34,7 +35,9 @@ type RootLayoutProps = { children: React.ReactNode };
 export default function RootLayout({ children }: Readonly<RootLayoutProps>) {
   return (
     <html lang="en">
-      <body className={`${display.variable} ${body.variable}`}>{children}</body>
+      <body className={`${display.variable} ${body.variable}`}>
+        <StrictMode>{children}</StrictMode>
+      </body>
     </html>
   );
 }

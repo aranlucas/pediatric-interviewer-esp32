@@ -1,6 +1,6 @@
 # Angry Cat web client
 
-The browser interviewer runs on Cloudflare Workers through Next.js/OpenNext.
+The browser interviewer runs on Cloudflare Workers through [Vinext](https://vinext.dev/) and Vite.
 Use synthetic cases only; `/privacy` explains the practice-only data boundary.
 
 ## Local development
@@ -17,16 +17,15 @@ the default points at the deployed Worker, so set it explicitly for local work.
 Include the web origin in the interviewer's `WEB_ORIGINS`.
 
 From `web/`, `pnpm test` and `pnpm check` run the local checks; `check`
-regenerates ignored Cloudflare types. `pnpm build` produces a Next.js build.
-For a Cloudflare artifact, use `pnpm build:worker`; `pnpm preview` builds and
-serves that artifact locally.
+regenerates ignored Cloudflare types. Both `pnpm build` and `pnpm build:worker`
+produce a Worker and static assets in `.cloudflare/output/v1/` for
+`cf deploy --prebuilt`. Use `pnpm preview` to build and serve the Worker locally.
 
-[`cloudflare.config.ts`](cloudflare.config.ts) owns bindings.
-OpenNext's dev proxy and build use the derived, ignored
-`.opennext-wrangler.json`; edit the source config rather than that file.
-The build helper uses OpenNext plus Wrangler's bundler delegate to produce
-`.cloudflare/output/v1/` for `cf deploy --prebuilt`. The delegate requires
-Wrangler 4.163.0 or newer to write v1 output.
+[`cloudflare.config.ts`](cloudflare.config.ts) owns bindings and asset routing.
+Vinext builds the App Router pages and API routes through the Cloudflare Vite
+plugin. Server handlers read the request's bindings from `cloudflare:workers`.
+Set `NEXT_PUBLIC_AGENT_HOST` before building so the client and the content
+security policy use the same host.
 
 ## Shared sign-in
 
@@ -53,8 +52,8 @@ post-logout URI. Shared Auth retains its own session.
 - Provision a dedicated D1 database named `angry-cat-auth` for `AUTH_DB` and
   apply [0001_auth.sql](migrations/0001_auth.sql) once to the empty database.
   Existing R2 artifacts and room IDs require no migration. Local development
-  uses emulated D1 and R2. After generating the OpenNext config, initialize
-  local D1 with `pnpm exec wrangler d1 execute AUTH_DB --local --config .opennext-wrangler.json --file migrations/0001_auth.sql`.
+  uses emulated D1 and R2. For a fresh local database, initialize
+  the emulator from `web/` with `pnpm exec cf d1 migrations apply AUTH_DB --local`.
 - Set `AUTH_DATABASE_ID` for production builds and `BETTER_AUTH_URL` to the
   callback origin. For interactive development use the registered HTTPS development host with isolated Workers, D1 and R2. Point both INTERVIEWER_SERVICE and AUTH_SERVICE at the development pair and configure WEB_ORIGINS and NEXT_PUBLIC_AGENT_HOST accordingly. Loopback development uses mocked sign-in only. Optionally export comma-separated `OPERATOR_SUBS`
   at build time for trusted operators who may recover interviews and read
