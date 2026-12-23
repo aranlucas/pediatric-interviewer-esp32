@@ -1040,9 +1040,10 @@ bool configureWiFi(bool forcePortal = false) {
   manager.setConnectTimeout(20);
   manager.setConfigPortalTimeout(180);
   manager.setBreakAfterConfig(true);
-  connected = forcePortal
-                  ? manager.startConfigPortal("Pediatric Boards Setup", password)
-                  : manager.autoConnect("Pediatric Boards Setup", password);
+  connected =
+      forcePortal
+          ? manager.startConfigPortal("Pediatric Boards Setup", password)
+          : manager.autoConnect("Pediatric Boards Setup", password);
   Serial.printf("Wi-Fi setup: %s\n", connected ? "connected" : "timed out");
   connected = connected && WiFi.status() == WL_CONNECTED;
 #endif

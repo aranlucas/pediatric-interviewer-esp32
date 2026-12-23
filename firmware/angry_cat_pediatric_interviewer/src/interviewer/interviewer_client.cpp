@@ -321,9 +321,7 @@ bool InterviewerClient::runPlaybackBufferSelfTest() {
 }
 #endif
 
-void InterviewerClient::clearReport() {
-  report_ = DeviceInterviewReport{};
-}
+void InterviewerClient::clearReport() { report_ = DeviceInterviewReport{}; }
 
 bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
                                    QueueHandle_t eventQueue,
@@ -582,10 +580,12 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
           return;
         DeviceInterviewScore &score = report_.scores[report_.scoreCount++];
         score.score = static_cast<uint8_t>(value);
-        snprintf(score.skillset, sizeof(score.skillset), "%s", item["skillset"] | "");
+        snprintf(score.skillset, sizeof(score.skillset), "%s",
+                 item["skillset"] | "");
         snprintf(score.skill, sizeof(score.skill), "%s", item["skill"] | "");
       }
-      snprintf(report_.domain, sizeof(report_.domain), "%s", document["domain"] | "");
+      snprintf(report_.domain, sizeof(report_.domain), "%s",
+               document["domain"] | "");
       snprintf(report_.reportId, sizeof(report_.reportId), "%.36s", event.text);
       snprintf(report_.outcome, sizeof(report_.outcome), "%s", event.phase);
       report_.ready = true;

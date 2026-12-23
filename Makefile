@@ -37,6 +37,9 @@ FORMAT_SOURCES = $(shell find $(SKETCH_DIR) -type f \( -name '*.ino' -o -name '*
 
 all: compile
 
+.PHONY: verify-firmware
+verify-firmware: format-check simulator-config-check compile compile-simulator compile-simulator-integration
+
 .PHONY: ci ci-lint-shared ci-format ci-worker ci-web ci-e2e ci-e2e-build ci-e2e-install ci-e2e-test
 
 ci: ci-lint-shared
