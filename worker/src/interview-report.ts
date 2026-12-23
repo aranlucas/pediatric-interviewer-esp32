@@ -15,9 +15,6 @@ import {
 } from "./interview-content";
 import { workerLog } from "./log";
 
-/** Legacy/device default. Individual web sessions can override this value. */
-export const INTERVIEW_QUESTION_COUNT = DEFAULT_INTERVIEW_QUESTION_COUNT;
-
 export const EVALUATION_MODEL = "gemini-3.5-flash-lite" as const;
 
 // A provider request must never keep a Durable Object pinned indefinitely.
@@ -27,8 +24,6 @@ export const EVALUATION_MODEL = "gemini-3.5-flash-lite" as const;
 const GEMINI_HTTP_TIMEOUT_MS = 45_000;
 
 const GEMINI_RESPONSE_MAX_BYTES = 1_000_000;
-
-const GEMINI_ERROR_MAX_BYTES = 4_096;
 
 export class GeminiProviderError extends Error {
   constructor(
@@ -258,11 +253,12 @@ function clean(value: string, maximum: number): string {
   return value.replaceAll(/\s+/g, " ").trim().slice(0, maximum);
 }
 
-async function readBoundedResponse(response: Response, maximumBytes: number): Promise<string> {
+async function readBoundedResponse(response: Response): Promise<string> {
   const declaredLength = Number(response.headers.get("Content-Length"));
 
-  if (Number.isFinite(declaredLength) && declaredLength > maximumBytes) {
-    throw new Error(`Gemini response exceeded ${maximumBytes} bytes.`);
+  if (Number.isFinite(declaredLength) && declaredLength > GEMINI_RESPONSE_MAX_BYTES) {
+    response.body?.cancel().catch(() => undefined);
+    throw new Error(`Gemini response exceeded ${GEMINI_RESPONSE_MAX_BYTES} bytes.`);
   }
 
   if (!response.body) {
@@ -291,10 +287,10 @@ async function readBoundedResponse(response: Response, maximumBytes: number): Pr
 
       received += value.byteLength;
 
-      if (received > maximumBytes) {
+      if (received > GEMINI_RESPONSE_MAX_BYTES) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- cancel the oversized stream before rejecting and releasing its reader
         await reader.cancel("response too large").catch(() => undefined);
-        throw new Error(`Gemini response exceeded ${maximumBytes} bytes.`);
+        throw new Error(`Gemini response exceeded ${GEMINI_RESPONSE_MAX_BYTES} bytes.`);
       }
 
       text += decoder.decode(value, { stream: true });
@@ -332,20 +328,13 @@ async function geminiGenerateContent(apiKey: string, body: GenerateContentBody, 
   );
 
   if (!response.ok) {
-    const bodyText = await readBoundedResponse(response, GEMINI_ERROR_MAX_BYTES).catch(
-      () => "upstream error body unavailable",
-    );
-
-    workerLog("error", "gemini_http_error", {
-      operation,
-      status: response.status,
-      detail: bodyText.slice(0, 300),
-    });
+    response.body?.cancel().catch(() => undefined);
+    workerLog("error", "gemini_http_error", { operation, status: response.status });
     const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
     throw new GeminiProviderError(operation, response.status, retryable);
   }
 
-  const payloadText = await readBoundedResponse(response, GEMINI_RESPONSE_MAX_BYTES);
+  const payloadText = await readBoundedResponse(response);
 
   if (!payloadText) {
     throw new Error(`Gemini ${operation} returned an empty response.`);

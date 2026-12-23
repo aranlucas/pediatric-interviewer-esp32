@@ -1204,6 +1204,47 @@ describe("Gemini Live lifecycle guards", () => {
 });
 
 describe("provider error retry boundary", () => {
+  it.each([
+    [400, false],
+    [429, true],
+    [503, true],
+  ] as const)(
+    "discards the Gemini %s body without changing retry decisions",
+    async (status, retryable) => {
+      const response = new Response("synthetic provider detail", { status });
+      assert(response.body);
+      const cancel = vi.spyOn(response.body, "cancel");
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+
+      await expect(
+        evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+          { question: "One?", answer: "First." },
+        ]),
+      ).rejects.toMatchObject({ status, retryable });
+
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "gemini_http_error", operation: "evaluation", status }),
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic provider detail");
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("cancels a declared oversized evaluation before parsing it", async () => {
+    const response = new Response("{}", { headers: { "Content-Length": "1000001" } });
+    assert(response.body);
+    const cancel = vi.spyOn(response.body, "cancel");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+
+    await expect(
+      evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+        { question: "One?", answer: "First." },
+      ]),
+    ).rejects.toThrow("Gemini response exceeded 1000000 bytes");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("preserves arbitrary JavaScript rejection values without treating them as provider status", () => {
     for (const rejection of [
       undefined,
