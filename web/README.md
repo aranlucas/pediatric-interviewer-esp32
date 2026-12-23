@@ -5,7 +5,7 @@ Use synthetic cases only; `/privacy` explains the practice-only data boundary.
 
 ## Local development
 
-Install dependencies and start the pair from the
+Install dependencies at the
 [repository root](../README.md#web-and-worker-development). In `web/`, create
 an ignored `.dev.vars` with a development-only `WEB_TOKEN_SECRET` of at least
 32 characters, matching the interviewer Worker's secret. Missing configuration
@@ -15,6 +15,20 @@ Set `NEXT_PUBLIC_AGENT_HOST` in `.env.local` to the interviewer hostname and
 optional port, without a path. The root guide gives the Portless hostname;
 the default points at the deployed Worker, so set it explicitly for local work.
 Include the web origin in the interviewer's `WEB_ORIGINS`.
+
+For a fresh local auth database, run these commands from the repository root.
+The [D1 migration CLI](https://developers.cloudflare.com/d1/reference/migrations/)
+requires a UUID. Use the same synthetic ID for the migration and every local
+dev session so Vite's `AUTH_DB` binding reads the migrated database in
+`web/.cloudflare/state/`. Keep `--local` and use this ID only for development.
+
+```sh
+pnpm --dir web exec cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local
+AUTH_DATABASE_ID=00000000-0000-4000-8000-000000000001 pnpm dev
+```
+
+The migration skips files already applied. The inline assignment applies only
+to `pnpm dev`.
 
 From `web/`, `pnpm test` and `pnpm check` run the local checks; `check`
 regenerates ignored Cloudflare types. Both `pnpm build` and `pnpm build:worker`
@@ -51,9 +65,8 @@ post-logout URI. Shared Auth retains its own session.
 
 - Provision a dedicated D1 database named `angry-cat-auth` for `AUTH_DB` and
   apply [0001_auth.sql](migrations/0001_auth.sql) once to the empty database.
-  Existing R2 artifacts and room IDs require no migration. Local development
-  uses emulated D1 and R2. For a fresh local database, initialize
-  the emulator from `web/` with `pnpm exec cf d1 migrations apply AUTH_DB --local`.
+  Existing R2 artifacts and room IDs require no migration. For emulated D1
+  and R2, see [Local development](#local-development).
 - Set `AUTH_DATABASE_ID` for production builds and `BETTER_AUTH_URL` to the
   callback origin. For interactive development use the registered HTTPS development host with isolated Workers, D1 and R2. Point both INTERVIEWER_SERVICE and AUTH_SERVICE at the development pair and configure WEB_ORIGINS and NEXT_PUBLIC_AGENT_HOST accordingly. Loopback development uses mocked sign-in only. Optionally export comma-separated `OPERATOR_SUBS`
   at build time for trusted operators who may recover interviews and read
