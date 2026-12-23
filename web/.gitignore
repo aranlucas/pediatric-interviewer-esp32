@@ -1,5 +1,4 @@
 .next/
-.open-next/
 .wrangler/
 node_modules/
 next-env.d.ts
@@ -7,6 +6,5 @@ next-env.d.ts
 test-results/
 .env*.local
 .dev.vars*
-.opennext-wrangler.json
 dist/
 .vinext/

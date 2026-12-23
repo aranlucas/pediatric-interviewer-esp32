@@ -86,8 +86,8 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - uses: arduino/setup-arduino-cli@v2
-      - uses: actions/cache@v6
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.arduino15
           key: arduino-${{ runner.os }}-${{ hashFiles('firmware/*/sketch.yaml') }}

@@ -5,7 +5,7 @@ const baseConfig: OxfmtConfig = base;
 
 const config: OxfmtConfig = {
   ...baseConfig,
-  ignorePatterns: [...(baseConfig.ignorePatterns ?? []), ".cloudflare/**", ".open-next/**"],
+  ignorePatterns: [...(baseConfig.ignorePatterns ?? []), ".cloudflare/**"],
 };
 
 export default config;

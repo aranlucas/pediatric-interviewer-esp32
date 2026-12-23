@@ -12,7 +12,6 @@ const config: OxfmtConfig = {
     "build/**",
     "next-env.d.ts",
     ".cloudflare/**",
-    ".open-next/**",
   ],
 };
 
