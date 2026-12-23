@@ -10,7 +10,8 @@ After `pnpm install --frozen-lockfile` (Node 26) and `make setup` (Arduino CLI),
 run `CI=1 make ci ci-e2e verify-firmware` sequentially. Allow about four minutes
 with cached dependencies on macOS. `ci` checks web and Worker code and dry runs
 deployments. `ci-e2e` uses headless Chromium on loopback ports 3000 and 8787.
-`verify-firmware` runs `format-check`, `simulator-config-check`, `compile`,
+`verify-firmware` runs `format-check`, `test-host` (C++17 with ArduinoJson),
+`simulator-config-check`, `compile`,
 `compile-simulator` and `compile-simulator-integration` (clang-format, jq, Ruby).
 No board, secrets or Wokwi token required. This excludes hardware, Wokwi runtime,
 live providers and real deployments.

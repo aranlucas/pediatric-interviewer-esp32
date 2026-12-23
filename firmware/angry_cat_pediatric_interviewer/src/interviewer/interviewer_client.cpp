@@ -5,7 +5,6 @@
 #include <AudioTools/CoreAudio/BaseStream.h>
 #include <WebSocketsClient.h>
 #include <WiFi.h>
-#include <ctype.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 
@@ -31,7 +30,6 @@ namespace {
 constexpr uint32_t kCallStartupTimeoutMs = 20'000;
 constexpr uint32_t kResponseTimeoutMs = 90'000;
 constexpr uint32_t kSessionTimeoutMs = 30UL * 60UL * 1000UL;
-constexpr uint32_t kAudioSampleRate = 24'000;
 constexpr size_t kPcmChunkBytes = 960;
 constexpr uint32_t kPcmChunkDurationMs =
     kPcmChunkBytes * 1000 / (kAudioSampleRate * sizeof(int16_t));
@@ -49,7 +47,6 @@ constexpr size_t kPlaybackFadeSamples = 120;
 constexpr BaseType_t kPlaybackTaskCore = 1;
 constexpr UBaseType_t kPlaybackTaskPriority = 2;
 constexpr uint32_t kPlaybackTaskStackBytes = 6'144;
-constexpr int32_t kSpeechRmsThreshold = 1'100;
 constexpr uint8_t kSpeechStartFrames = 3;
 // Long enough to discard codec start-up noise, short enough that a one-word
 // answer such as "yes" is not swallowed before speech detection sees it.
@@ -205,20 +202,6 @@ void playbackTask(void *parameter) {
   vTaskDelete(nullptr);
 }
 
-bool containsSpeech(const uint8_t *data, size_t length) {
-  if (data == nullptr || length < sizeof(int16_t))
-    return false;
-  const int16_t *samples = reinterpret_cast<const int16_t *>(data);
-  const size_t sampleCount = length / sizeof(int16_t);
-  uint64_t sumSquares = 0;
-  for (size_t index = 0; index < sampleCount; ++index) {
-    const int32_t sample = samples[index];
-    sumSquares += static_cast<uint64_t>(sample * sample);
-  }
-  return sumSquares > static_cast<uint64_t>(kSpeechRmsThreshold) *
-                          kSpeechRmsThreshold * sampleCount;
-}
-
 void postEvent(QueueHandle_t queue, InterviewerEventType type,
                const char *text = nullptr) {
   if (queue == nullptr)
@@ -248,18 +231,6 @@ String newSessionUrl() {
     url = url.substring(0, slash) + sessionName + url.substring(pathEnd);
   }
   return url;
-}
-
-bool validReportId(const char *value) {
-  if (value == nullptr || strlen(value) != 36)
-    return false;
-  for (size_t index = 0; index < 36; ++index) {
-    const bool separator =
-        index == 8 || index == 13 || index == 18 || index == 23;
-    if (separator ? value[index] != '-' : !isxdigit(value[index]))
-      return false;
-  }
-  return true;
 }
 
 } // namespace
@@ -456,25 +427,19 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
     if (event != WStype_TEXT)
       return;
 
-    JsonDocument document;
-    if (deserializeJson(document, payload, length) !=
-        DeserializationError::Ok) {
-      return;
-    }
-    const char *type = document["type"] | "";
-    if (strcmp(type, "audio_config") == 0) {
-      const char *format = document["format"] | "";
-      const uint32_t sampleRate = document["sampleRate"] | 0;
-      if (strcmp(format, "pcm16") != 0 || sampleRate != kAudioSampleRate) {
+    const auto message = parseServerMessage(payload, length, report_);
+    const auto &parsed = message.event;
+    if (message.kind == MessageKind::AudioConfig) {
+      if (!message.accepted) {
         failed = true;
         postEvent(eventQueue, InterviewerEventType::Error,
                   "The Worker and device audio formats do not match.");
       } else {
         Serial.printf("Interviewer audio: negotiated PCM16 at %lu Hz\n",
-                      static_cast<unsigned long>(sampleRate));
+                      static_cast<unsigned long>(kAudioSampleRate));
       }
-    } else if (strcmp(type, "status") == 0) {
-      const char *status = document["status"] | "";
+    } else if (message.kind == MessageKind::Status) {
+      const char *status = parsed.phase;
       stageStartedMs = millis();
       if (strcmp(status, "listening") == 0) {
         ready = true;
@@ -513,7 +478,7 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
           spokeAfterComplete = true;
         postEvent(eventQueue, InterviewerEventType::Speaking);
       }
-    } else if (strcmp(type, "playback_interrupt") == 0) {
+    } else if (message.kind == MessageKind::PlaybackInterrupt) {
       playback.clear();
       playbackContext.started.store(false);
       playbackContext.ending.store(false);
@@ -521,91 +486,40 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
       microphoneActive = false;
       microphoneStartPending = false;
       Serial.println("Interviewer audio: cancelled buffered playback");
-    } else if (strcmp(type, "candidate_text_ack") == 0) {
-      const bool accepted = document["accepted"] | false;
-      const bool turnComplete = document["turnComplete"] | false;
+    } else if (message.kind == MessageKind::TextAck) {
       Serial.printf("SIM_MIC: Worker %s typed answer; client turn complete=%s; "
                     "reason=%s\n",
-                    accepted ? "accepted" : "rejected",
-                    turnComplete ? "true" : "false",
-                    document["reason"] | "none");
-    } else if (strcmp(type, "turn_complete") == 0) {
+                    message.accepted ? "accepted" : "rejected",
+                    message.turnComplete ? "true" : "false", parsed.text);
+    } else if (message.kind == MessageKind::TurnComplete) {
       Serial.printf("Interviewer: Gemini turn complete; answer count=%u; next "
                     "question=%u\n",
-                    static_cast<unsigned>(document["answerCount"] | 0),
-                    static_cast<unsigned>(document["questionNumber"] | 0));
-    } else if (strcmp(type, "transcript") == 0 &&
-               strcmp(document["role"] | "", "user") == 0) {
-      postEvent(eventQueue, InterviewerEventType::CandidateTranscript,
-                document["text"] | "");
-    } else if (strcmp(type, "transcript_start") == 0) {
-      assistantTranscript = strcmp(document["role"] | "", "assistant") == 0;
-    } else if (strcmp(type, "transcript_end") == 0 && assistantTranscript) {
+                    static_cast<unsigned>(message.answerCount),
+                    static_cast<unsigned>(message.questionNumber));
+    } else if (message.kind == MessageKind::TranscriptStart) {
+      assistantTranscript = message.assistant;
+    } else if (message.kind == MessageKind::TranscriptEnd &&
+               assistantTranscript) {
       assistantTranscript = false;
-      postEvent(eventQueue, InterviewerEventType::InterviewerPrompt,
-                document["text"] | "");
-    } else if (strcmp(type, "interview_state") == 0) {
-      InterviewerEvent event;
-      event.type = InterviewerEventType::InterviewState;
-      event.questionNumber = constrain(document["questionNumber"] | 0, 0, 255);
-      event.answerCount = constrain(document["answerCount"] | 0, 0, 255);
-      event.totalQuestions = constrain(document["totalQuestions"] | 6, 1, 255);
-      snprintf(event.phase, sizeof(event.phase), "%s", document["phase"] | "");
-      snprintf(event.domain, sizeof(event.domain), "%s",
-               document["domain"] | "");
-      snprintf(event.text, sizeof(event.text), "%s", document["question"] | "");
-      if (strcmp(event.phase, "complete") == 0)
+      xQueueSend(eventQueue, &parsed, pdMS_TO_TICKS(20));
+    } else if (message.kind == MessageKind::Event) {
+      if (parsed.type == InterviewerEventType::InterviewState &&
+          strcmp(parsed.phase, "complete") == 0)
         serverComplete = true;
-      xQueueSend(eventQueue, &event, pdMS_TO_TICKS(20));
-    } else if (strcmp(type, "metrics") == 0) {
-      InterviewerEvent event;
-      event.type = InterviewerEventType::Metrics;
-      event.latencyMs = document["total_ms"] | 0;
-      xQueueSend(eventQueue, &event, 0);
-    } else if (strcmp(type, "interview_report") == 0) {
-      InterviewerEvent event;
-      event.type = InterviewerEventType::ReportReady;
-      snprintf(event.phase, sizeof(event.phase), "%s",
-               document["outcome"] | "");
-      snprintf(event.text, sizeof(event.text), "%s", document["reportId"] | "");
-      if (!validReportId(event.text) || report_.ready)
-        return;
-      JsonArrayConst scores = document["scoreSummary"].as<JsonArrayConst>();
-      if (!scores.size() || scores.size() > kMaximumInterviewScores)
-        return;
-      report_.scoreCount = 0;
-      for (JsonObjectConst item : scores) {
-        const int value = item["score"] | 0;
-        if (value < 1 || value > 3)
-          return;
-        DeviceInterviewScore &score = report_.scores[report_.scoreCount++];
-        score.score = static_cast<uint8_t>(value);
-        snprintf(score.skillset, sizeof(score.skillset), "%s",
-                 item["skillset"] | "");
-        snprintf(score.skill, sizeof(score.skill), "%s", item["skill"] | "");
-      }
-      snprintf(report_.domain, sizeof(report_.domain), "%s",
-               document["domain"] | "");
-      snprintf(report_.reportId, sizeof(report_.reportId), "%.36s", event.text);
-      snprintf(report_.outcome, sizeof(report_.outcome), "%s", event.phase);
-      report_.ready = true;
-      xQueueSend(eventQueue, &event, pdMS_TO_TICKS(20));
-    } else if (strcmp(type, "error") == 0) {
-      const char *message = document["message"] | "Cloudflare voice error.";
-      const bool speechOnly = strstr(message, "Aura") != nullptr ||
-                              strstr(message, "TTS") != nullptr ||
-                              strstr(message, "neurons") != nullptr;
-      if (speechOnly) {
+      if (parsed.type == InterviewerEventType::AudioUnavailable) {
         Serial.printf(
             "Interviewer audio unavailable; continuing text-only: %s\n",
-            message);
+            parsed.text);
         postEvent(
-            eventQueue, InterviewerEventType::AudioUnavailable,
+            eventQueue, parsed.type,
             "Speech quota unavailable; read the prompt and answer aloud.");
-      } else {
-        failed = true;
-        postEvent(eventQueue, InterviewerEventType::Error, message);
+        return;
       }
+      if (parsed.type == InterviewerEventType::Error)
+        failed = true;
+      xQueueSend(
+          eventQueue, &parsed,
+          parsed.type == InterviewerEventType::Metrics ? 0 : pdMS_TO_TICKS(20));
     }
   });
 

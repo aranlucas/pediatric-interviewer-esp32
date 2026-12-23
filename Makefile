@@ -37,8 +37,8 @@ FORMAT_SOURCES = $(shell find $(SKETCH_DIR) -type f \( -name '*.ino' -o -name '*
 
 all: compile
 
-.PHONY: verify-firmware
-verify-firmware: format-check simulator-config-check compile compile-simulator compile-simulator-integration
+.PHONY: verify-firmware test-host
+verify-firmware: format-check test-host simulator-config-check compile compile-simulator compile-simulator-integration
 
 .PHONY: ci ci-lint-shared ci-format ci-worker ci-web ci-e2e ci-e2e-build ci-e2e-install ci-e2e-test
 
@@ -71,6 +71,15 @@ ci-e2e-install:
 
 ci-e2e-test:
 	pnpm test:e2e
+
+ARDUINOJSON_INCLUDE ?= $(shell $(ARDUINO_CLI) config get directories.user)/libraries/ArduinoJson/src
+PROTOCOL_DIR := $(SKETCH_DIR)/src/interviewer
+
+test-host: | build
+	$(CXX) -std=c++17 -Wall -Wextra -I"$(ARDUINOJSON_INCLUDE)" -I$(PROTOCOL_DIR) $(PROTOCOL_DIR)/interviewer_protocol.cpp firmware/test/interviewer_protocol_test.cpp -o build/interviewer_protocol_test && build/interviewer_protocol_test
+
+build:
+	mkdir -p $@
 
 setup:
 	git submodule update --init --recursive
