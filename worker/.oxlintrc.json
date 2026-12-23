@@ -7,7 +7,6 @@
   },
   "ignorePatterns": [
     ".cloudflare/**",
-    ".open-next/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/build/**",
