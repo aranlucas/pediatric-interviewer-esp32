@@ -88,7 +88,9 @@ function ReportDownloads({
         <button
           type="button"
           disabled={Boolean(downloading)}
-          onClick={() => void download("report")}
+          onClick={() => {
+            download("report").catch((reason) => window.reportError(reason));
+          }}
         >
           {downloading === "report" ? "Preparing report…" : "Download full report"}
         </button>
@@ -96,7 +98,9 @@ function ReportDownloads({
           <button
             type="button"
             disabled={Boolean(downloading)}
-            onClick={() => void download("cheatsheet")}
+            onClick={() => {
+              download("cheatsheet").catch((reason) => window.reportError(reason));
+            }}
           >
             {downloading === "cheatsheet" ? "Preparing sheet…" : "Download cheat sheet"}
           </button>
