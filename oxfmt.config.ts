@@ -7,6 +7,7 @@ const config: OxfmtConfig = {
   ...baseConfig,
   ignorePatterns: [
     ...(baseConfig.ignorePatterns ?? []),
+    "firmware/*/third_party/**",
     "**/.cloudflare/**",
     "**/.open-next/**",
     "**/next-env.d.ts",

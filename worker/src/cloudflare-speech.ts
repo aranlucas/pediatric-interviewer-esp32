@@ -10,14 +10,14 @@ const MAX_TTS_PCM_BYTES = 2_400_000;
 
 async function readBoundedAudio(response: Response): Promise<Uint8Array> {
   if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
+    response.body?.cancel().catch(() => undefined);
     throw new Error(`Cloudflare TTS failed with HTTP ${response.status}.`);
   }
 
   const declaredLength = Number(response.headers.get("Content-Length"));
 
   if (Number.isFinite(declaredLength) && declaredLength > MAX_TTS_PCM_BYTES) {
-    void response.body?.cancel().catch(() => undefined);
+    response.body?.cancel().catch(() => undefined);
     throw new Error("Cloudflare TTS returned oversized audio.");
   }
 

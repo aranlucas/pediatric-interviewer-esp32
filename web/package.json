@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "pnpm cf-typegen && portless run --name pediatric-interviewer-esp32 next dev",
     "build": "pnpm cf-typegen && next build",
-    "check": "pnpm lint && pnpm typecheck",
+    "check": "pnpm lint && pnpm typecheck:generated",
     "lint": "pnpm cf-typegen && oxlint .",
     "lint:fix": "pnpm cf-typegen && oxlint . --fix",
     "format": "oxfmt --config oxfmt.config.ts --write .",
@@ -15,15 +15,16 @@
     "preview": "pnpm build:worker && node tools/cloudflare.mjs dev",
     "deploy": "pnpm build:worker && cf deploy --prebuilt",
     "cf-typegen": "cf workers types",
-    "typecheck": "pnpm cf-typegen && tsc --noEmit",
-    "build:worker": "pnpm cf-typegen && node tools/cloudflare.mjs build"
+    "typecheck": "pnpm cf-typegen && pnpm typecheck:generated",
+    "typecheck:generated": "tsc --noEmit",
+    "build:worker": "node tools/cloudflare.mjs build"
   },
   "dependencies": {
-    "agents": "^0.36.0",
-    "better-auth": "~1.7.30",
+    "agents": "^0.37.1",
+    "better-auth": "~1.7.31",
     "jose": "^6.3.1",
-    "lucide-react": "^1.61.0",
-    "next": "^16.4.2",
+    "lucide-react": "^1.95.0",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -31,20 +32,20 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/config": "1.1.1",
-    "@opennextjs/cloudflare": "^1.20.13",
+    "@cloudflare/config": "1.3.1",
+    "@opennextjs/cloudflare": "^1.21.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.5",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "cf": "1.1.0",
+    "cf": "1.3.0",
     "jsdom": "^31.0.0",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.89.0",
-    "typescript": "^7.0.2",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
     "vitest": "^5.0.5",
-    "wrangler": "^4.163.0"
+    "wrangler": "^4.176.2"
   }
 }

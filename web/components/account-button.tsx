@@ -49,7 +49,12 @@ export function AccountButton({ status = 200 }: Props) {
             (login && typeof window !== "undefined" && location.search.includes("denied=1"))) && (
             <p>Access denied. Contact the operator to check your account.</p>
           )}
-          <button type="button" onClick={() => void submit()}>
+          <button
+            type="button"
+            onClick={() => {
+              submit().catch((reason) => window.reportError(reason));
+            }}
+          >
             {login ? "Sign in with Sidequest" : "Sign out"}
           </button>
           {error && <p role="alert">Account request failed. Try again.</p>}

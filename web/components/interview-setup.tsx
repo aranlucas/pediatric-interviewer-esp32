@@ -195,7 +195,9 @@ export function InterviewSetup({ session }: InterviewSessionProps) {
         <button
           type="button"
           className="start-interview-button"
-          onClick={() => void startInterview()}
+          onClick={() => {
+            startInterview().catch((reason) => window.reportError(reason));
+          }}
           disabled={connectionState !== "connected" || selectedTopics.length === 0 || setupLocked}
         >
           {startButtonLabel}
