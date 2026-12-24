@@ -52,6 +52,11 @@ async function login(fault = "") {
     const req = new Request(input, init);
     const url = req.url;
 
+    // Workers reject this mode at runtime; Node accepts it.
+    if (req.redirect === "error") {
+      throw new TypeError("Invalid redirect value");
+    }
+
     if (url === issuer + "/.well-known/openid-configuration") {
       return Response.json({
         issuer: fault === "discovery" ? "https://wrong.test" : issuer,
@@ -72,6 +77,10 @@ async function login(fault = "") {
 
       if (req.headers.get("authorization") !== "Bearer fixture") {
         return new Response(null, { status: 401 });
+      }
+
+      if (fault === "redirect" && req.redirect === "manual") {
+        return new Response(null, { status: 302, headers: { Location: "https://wrong.test" } });
       }
 
       return Response.json({
@@ -140,7 +149,7 @@ async function login(fault = "") {
     }),
   );
 
-  expect(profileRequested).toBe(!fault || fault === "mismatch");
+  expect(profileRequested).toBe(["", "mismatch", "redirect"].includes(fault));
 
   return cookies(response);
 }
@@ -161,6 +170,7 @@ it.each([
   "nonce",
   "missing",
   "mismatch",
+  "redirect",
   "ES256",
   "RS384",
   "sub",
