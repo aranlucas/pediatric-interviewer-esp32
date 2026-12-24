@@ -368,6 +368,7 @@ export function useInterviewSession({
 
       if (next.phase === "complete") {
         recoveryPendingRef.current = false;
+        setError("");
         updateStatus("complete");
         setView("review");
       } else if (next.phase === "evaluating") {

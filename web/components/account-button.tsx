@@ -51,6 +51,7 @@ export function AccountButton({ status = 200 }: Props) {
           )}
           <button
             type="button"
+            className={status === 200 ? "sign-out-button" : undefined}
             onClick={() => {
               submit().catch((reason) => window.reportError(reason));
             }}
