@@ -6,9 +6,9 @@ voice, and private R2 objects for completed reviews.
 ## Local development
 
 Install dependencies from the [repository root](../README.md#web-and-worker-development).
-Secrets come from Infisical through `devsecrets`, a script in the maintainer's homelab
-repo. Without it, set `NO_DEVSECRETS=true` and put your own values in an ignored
-`worker/.env.local`. A `worker/.dev.vars` file replaces all of these, so delete an old one.
+Secrets come from the maintainer's Infisical, using a login in the macOS Keychain. Without that
+login, set `NO_INFISICAL=true` and put your own values in an ignored `worker/.env.local`.
+A `worker/.dev.vars` file replaces all of these, so delete an old one.
 
 - `DEVICE_TOKEN` authenticates devices, for WebSocket upgrades only. Never give it to operators.
 - `ZEROROUTER_API_KEY` is an app key (`sk-cp-`) from [ZeroRouter](https://zerorouter.fly.dev).
