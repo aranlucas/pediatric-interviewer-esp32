@@ -1,117 +1,59 @@
 # Angry Cat web client
 
 The browser interviewer runs on Cloudflare Workers through [Vinext](https://vinext.dev/) and Vite.
-Use synthetic cases only; `/privacy` explains the practice-only data boundary.
+Use synthetic cases only.
 
 ## Local development
 
-Install dependencies at the
-[repository root](../README.md#web-and-worker-development). In `web/`, create
-an ignored `.dev.vars` with a development-only `WEB_TOKEN_SECRET` of at least
-32 characters, matching the interviewer Worker's secret. Missing configuration
-produces a recoverable secure-setup error.
+Install dependencies at the [repository root](../README.md#web-and-worker-development).
+In `web/`, create an ignored `.dev.vars` with a development-only
+`WEB_TOKEN_SECRET` of at least 32 characters, matching the interviewer Worker's.
+Set `NEXT_PUBLIC_AGENT_HOST` in `.env.local` to the interviewer hostname, without
+a path; the default points at the deployed Worker. Set it before building.
 
-Set `NEXT_PUBLIC_AGENT_HOST` in `.env.local` to the interviewer hostname and
-optional port, without a path. The root guide gives the Portless hostname;
-the default points at the deployed Worker, so set it explicitly for local work.
-Include the web origin in the interviewer's `WEB_ORIGINS`.
-
-From `web/`, `pnpm test` and `pnpm check` run the local checks; `check`
-regenerates ignored Cloudflare types. Both `pnpm build` and `pnpm build:worker`
-produce a Worker and static assets in `.cloudflare/output/v1/` for
-`cf deploy --prebuilt`. Use `pnpm preview` to build and serve the Worker locally.
-
-[`cloudflare.config.ts`](cloudflare.config.ts) owns bindings and asset routing.
-Vinext builds the App Router pages and API routes through the Cloudflare Vite
-plugin. Server handlers read the request's bindings from `cloudflare:workers`.
-Set `NEXT_PUBLIC_AGENT_HOST` before building so the client and the content
-security policy use the same host.
+Run `pnpm test` and `pnpm check` from `web/`.
 
 ## Shared sign-in
 
-Browser practice is for a signed-in trainee or clinician. There is no family
-intake or public signup. The privacy page remains public. Each account needs
-its shared Auth user ID (OIDC `sub`) in `INTERVIEWER_SUBS`. For new people,
-an Auth operator runs `pnpm run create-user email@example.test "Display Name"`
-in sidequest-labs/auth with its remote D1 provisioning credentials, saves and
-delivers the generated password securely and obtains the user ID from Auth.
-No Auth admin role is needed.
+On [the operator page](https://auth.aranlucas.workers.dev/account/operator), create
+a confidential web client per environment: authorization code with PKCE,
+`client_secret_basic`, scopes `openid profile email`, no post-logout URI. The callback is
+`https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest`
+(`angry-cat-oral-boards-dev` for development). Loopback development uses mocked sign-in only;
+for real sign-in use the development host with isolated Workers and R2. An Auth operator
+creates accounts with `pnpm run create-user <email> "<name>"` in sidequest-labs/auth.
 
-On [the operator page](https://auth.aranlucas.workers.dev/account/operator)
-use **Create client** for a confidential web client per environment, authorization
-code with PKCE, HTTP Basic (client_secret_basic) and scopes `openid profile email`.
+- `BETTER_AUTH_URL`: the callback origin.
+- Secrets: `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET`, `BETTER_AUTH_SECRET`
+  (random, 32+ bytes), `WEB_TOKEN_SECRET`, and `INTERVIEWER_SUBS`, the comma-separated
+  shared Auth user IDs (`sub`) allowed to practice. Never reuse production secrets locally.
+- `OPERATOR_SUBS` (optional, build time): operators who may recover interviews and
+  read any private report by ID. They must also be in `INTERVIEWER_SUBS`.
 
-| Environment | Callback                                                                            |
-| ----------- | ----------------------------------------------------------------------------------- |
-| Production  | https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest     |
-| Development | https://angry-cat-oral-boards-dev.aranlucas.workers.dev/api/auth/callback/sidequest |
-
-Sign-out clears the local session and returns to the app root. Register no
-post-logout URI. Shared Auth retains its own session.
-
-- Set `BETTER_AUTH_URL` to the callback origin. For interactive development use the registered HTTPS development host with isolated Workers and R2. Point both INTERVIEWER_SERVICE and AUTH_SERVICE at the development pair and configure WEB_ORIGINS and NEXT_PUBLIC_AGENT_HOST accordingly. Loopback development uses mocked sign-in only. Optionally export comma-separated `OPERATOR_SUBS`
-  at build time for trusted operators who may recover interviews and read
-  any private report by ID. These IDs must also appear in `INTERVIEWER_SUBS`.
-  Empty disables operator access.
-- Set web Worker secrets `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET`,
-  `BETTER_AUTH_SECRET` (independent random 32+ bytes), `INTERVIEWER_SUBS`
-  (comma-separated) and `WEB_TOKEN_SECRET` in the ignored secrets files
-  for each environment. Rotate the latter together on both Workers during
-  rollout to invalidate old anonymous transport tokens. Start fresh rooms.
-  Never reuse production secrets locally.
-
-## Session and privacy boundary
-
-`POST /api/session` requires a currently allowlisted Better Auth session and the same origin and creates a random
-`web-<32 lowercase hex>` room. It returns a 60-second room-scoped handshake ticket bound to the signed-in account and sets separate signed owner/report capabilities in Secure, HttpOnly,
-SameSite cookies. Refreshing with `?room=...` requires that room's owner cookie and the original account.
-Knowing a room name does not confer ownership. The rate limiter allows 12
-session requests per client IP per minute.
-
-The browser refreshes the ticket through authenticated session setup after disconnect. The site has no session database: an encrypted, HttpOnly cookie holds the session for 24 hours. The interviewer checks the ticket's account against the allowlist through AUTH_SERVICE on every upgrade and every five seconds while connected, so removing someone from `INTERVIEWER_SUBS` closes their sockets on the next check. Sign-out only clears that browser's cookie: a connected interview continues until it ends or disconnects. To sign everyone out, rotate `BETTER_AUTH_SECRET`. A stalled check closes the relay eight seconds after its last successful check. Microphone failure
-leaves playback, captions and typed answers available.
-
-`/api/reports/<report-id>?kind=report|cheatsheet` proxies private downloads
-only for the signed-in owner with a matching download cookie. The server issues a 30-second report token only to `INTERVIEWER_SERVICE`. The interviewer
-checks the report's persisted session identity. Keep `WEB_TOKEN_SECRET`
-server-side; it must never be a `NEXT_PUBLIC_*` variable. See the
-[Worker contract](../worker/README.md#client-and-report-contracts) for token
-format and device/operator access.
+Removing someone from `INTERVIEWER_SUBS` closes their open interview. Sign-out only
+clears that browser's cookie; to sign everyone out, rotate `BETTER_AUTH_SECRET`.
+`WEB_TOKEN_SECRET` must never be a `NEXT_PUBLIC_*` variable; rotate it on both Workers together.
 
 ## Publishing a reviewed report collection
 
-`/reports` and `/api/report-library/<report-id>` form a read-only library for signed-in operators in both allowlists
-only when `REPORT_LIBRARY_ENABLED=true`. They read
-`pediatric-oral-boards/public-reports/`, never the private
-`pediatric-oral-boards/reports/` prefix.
-
-To publish deliberately, create redacted JSON and Markdown copies under the
-public prefix, review all artifacts for patient, guardian and other identifying
-information, then enable the flag. Curated JSON downloads additionally strip
-`sessionId`; that is not a substitute for reviewing the full content. Keep the
-library route separate from the private prefix.
+`REPORT_LIBRARY_ENABLED=true` opens a read-only library at `/reports` for operators.
+It reads `pediatric-oral-boards/public-reports/`, never the private
+`pediatric-oral-boards/reports/` prefix; keep them separate. Before enabling it, put
+redacted JSON and Markdown copies there and review them for patient, guardian and
+other identifying information. Stripping `sessionId` from downloads does not replace that review.
 
 ## Rollout
 
-Deploy the [interviewer Worker first](../worker/README.md#provisioning-and-rollout).
-Supply the matching `WEB_TOKEN_SECRET` in ignored `web/.dev.vars.production`.
-From `web/`:
+Deploy the [interviewer Worker first](../worker/README.md#provisioning-and-rollout). Put
+the secrets in ignored `web/.dev.vars.production`, then from `web/`:
 
 ```sh
-pnpm test
-pnpm check
-pnpm build:worker
+pnpm test && pnpm check && pnpm build:worker
 pnpm exec cf deploy --prebuilt --dry-run
 pnpm exec cf deploy --prebuilt --secrets-file .dev.vars.production
 ```
 
-Before treating rollout as complete, verify:
-
-1. Authenticated same-origin `POST /api/session` creates a room and owner/report cookies;
-   refreshing that room without its owner cookie returns `401`.
-2. The browser connects without exposing `DEVICE_TOKEN`; a forced reconnect
-   preserves saved answers.
-3. Completed report/cheatsheet downloads work through `/api/reports`, while
-   missing, expired and wrong-session credentials remain unauthorized.
-4. The disabled library exposes no R2 content. An intentionally enabled library
-   lists only reviewed copies, and curated JSON contains no room identifier.
+Then verify that refreshing a room without its owner cookie returns `401`, the browser
+connects without exposing `DEVICE_TOKEN`, a forced reconnect preserves answers, report
+downloads reject missing, expired and wrong-session credentials, and the disabled
+library exposes no R2 content.

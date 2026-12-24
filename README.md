@@ -11,8 +11,7 @@
 
 [Sign in with Sidequest](web/README.md#shared-sign-in) to practice in the browser or on a Waveshare ESP32-S3-Touch-LCD-3.5B. Both clients
 use the Cloudflare interviewer Worker and receive a review after the interview.
-The device uses six questions; the browser supports 3–10. Web-to-device case
-handoff is a [proposed feature](ROADMAP.md), not an existing workflow.
+The device uses six questions; the browser supports 3–10.
 
 This is study and practice software, not diagnosis, treatment advice or a
 validated assessment. Use synthetic cases without patient or guardian
@@ -21,56 +20,36 @@ identifiers, and review clinical answers against the
 
 ## Build the device
 
-Install Arduino CLI, then run `make setup` to initialize vendor submodules and
-install the pinned board core and libraries. Copy
+Install Arduino CLI, then run `make setup`. Copy
 [`interviewer_config.h.example`](firmware/angry_cat_pediatric_interviewer/interviewer_config.h.example)
 to `interviewer_config.h` beside it. Supply the reachable Worker WebSocket URL,
 matching `DEVICE_TOKEN`, and trusted root CA certificate; keep TLS verification
-enabled. Without configuration, the interview remains unavailable.
-
-With the board connected:
+enabled. With the board connected:
 
 ```sh
 make compile
-make upload
+make upload    # PORT=/dev/cu.<your-device> overrides the serial port
 make monitor
 ```
 
-Override the Makefile's serial port with `PORT=/dev/cu.<your-device>` for upload
-and monitor. See the [Wokwi guide](simulator/wokwi/README.md) for hardware-free
-checks and their limits, and the [board vendor](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.5B)
-for hardware resources.
+Without hardware, use the [Wokwi simulator](simulator/wokwi/README.md).
 
 ## Web and Worker development
 
 Run `pnpm install --frozen-lockfile` at the repository root using the Node and
-pnpm versions in `.node-version` and `package.json`. Configure development
-secrets and bindings using the [Worker guide](worker/README.md#local-development)
-and [web guide](web/README.md#local-development), then run `pnpm dev` to start
-both through Portless. Its first run may request `sudo` to bind port 443 and
-trust a local certificate.
+pnpm versions in `.node-version` and `package.json`. Configure secrets using the
+[Worker guide](worker/README.md#local-development) and
+[web guide](web/README.md#local-development), then run `pnpm dev`. Its first run
+may request `sudo` to bind port 443 and trust a local certificate.
 
-The web origin is `https://pediatric-interviewer-esp32.localhost`; the Worker is
-`https://api.pediatric-interviewer-esp32.localhost`. Set
+The web origin is `https://pediatric-interviewer-esp32.localhost`. Set
 `NEXT_PUBLIC_AGENT_HOST=api.pediatric-interviewer-esp32.localhost` in
 `web/.env.local` and include the web origin in the Worker's `WEB_ORIGINS`.
 The ESP32 needs its own reachable Worker host.
 
 Keep device tokens, provider credentials, and private interview reports out of Git.
 
-## Workspace checks
+## Checks
 
-From the repository root, `pnpm test` runs the existing Worker and web Vitest
-suites. `pnpm build` builds both JavaScript packages; firmware still uses
-`make compile` and the native Arduino toolchain.
-
-Run the required `ci` job locally with `CI=1 make ci` after the frozen install.
-The pre-push hook runs the same target. It checks shared lint and formatting,
-runs both Vitest suites and workspace checks, and verifies both Cloudflare
-deployments with dry runs.
-
-Run the browser job with `CI=1 make ci-e2e`. It builds the production web app
-for the loopback fixture and installs the engine's pinned headless Chromium.
-On Linux the install also provisions system libraries and may require `sudo`.
-
-The browser journey writes its local evidence to `.e2e/`.
+`CI=1 make ci` runs the required CI job, `CI=1 make ci-e2e` the browser job.
+On Linux the browser install may require `sudo`.
