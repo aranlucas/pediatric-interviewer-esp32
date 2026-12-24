@@ -168,7 +168,7 @@ describe("Pediatric oral-board interviewer", () => {
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://zerorouter.fly.dev/v1/chat/completions");
-    expect(init?.headers).toMatchObject({ "x-zerorouter-omit-trace": "1" });
+    expect(init?.headers).not.toHaveProperty("x-zerorouter-omit-trace");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
       model: "auto:fast",
@@ -557,8 +557,8 @@ describe("Pediatric oral-board interviewer", () => {
     );
     expect(requestInit?.headers).toMatchObject({
       Authorization: "Bearer test-zerorouter-key",
-      "x-zerorouter-omit-trace": "1",
     });
+    expect(requestInit?.headers).not.toHaveProperty("x-zerorouter-omit-trace");
     expect(requestInit?.signal).toBeInstanceOf(AbortSignal);
     const requestBody = parseProviderRequest(requestInit?.body);
     expect(requestBody).toMatchObject({ model: "auto", maxTokens: 16_384 });
@@ -1080,7 +1080,7 @@ describe("opening speech fallback", () => {
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://zerorouter.fly.dev/v1/audio/speech");
-    expect(init?.headers).toMatchObject({ "x-zerorouter-omit-trace": "1" });
+    expect(init?.headers).not.toHaveProperty("x-zerorouter-omit-trace");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(z.string().parse(init?.body))).toEqual({
       model: "gemini-3.1-flash-tts-preview",

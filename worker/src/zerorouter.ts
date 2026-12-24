@@ -104,8 +104,6 @@ export async function zeroRouterPost(
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
-      // ZeroRouter stores whole requests by default, and these carry candidates' answers.
-      "x-zerorouter-omit-trace": "1",
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
