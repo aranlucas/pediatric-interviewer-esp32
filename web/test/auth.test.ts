@@ -1,5 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
 import { afterEach, it, expect, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { z } from "zod";
@@ -21,9 +19,8 @@ const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 const callback = origin + "/api/auth/callback/sidequest";
 
 const config = {
-  AUTH_DB: new DatabaseSync(":memory:"),
   WEB_TOKEN_SECRET: crypto.randomUUID(),
-  SESSION_RATE_LIMITER: { limit: () => Promise.resolve({ success: true }) },
+  SESSION_RATE_LIMITER: { limit: vi.fn(() => Promise.resolve({ success: true })) },
   BETTER_AUTH_URL: origin,
   BETTER_AUTH_CLIENT_ID: "interviewer",
   BETTER_AUTH_CLIENT_SECRET: "fixture",
@@ -42,8 +39,7 @@ function cookies(response: Response) {
 
 // Drive the actual code exchange so a missing signature/claim check cannot
 // be hidden by a mocked session or a pre-populated account row.
-async function login(fault = "") {
-  config.AUTH_DB.exec("DELETE FROM rateLimit");
+async function login(fault = "", abandonFirst = false) {
   const alg = fault === "RS384" || fault === "ES256" ? fault : "RS256";
   const keys = await generateKeyPair(alg);
   let nonce = "";
@@ -143,20 +139,26 @@ async function login(fault = "") {
   ]);
   nonce = z.string().min(1).parse(url.searchParams.get("nonce"));
 
-  const response = await GET(
-    new Request(callback + "?code=test&state=" + url.searchParams.get("state"), {
-      headers: { Cookie: cookies(start) },
-    }),
-  );
+  const complete = () =>
+    GET(
+      new Request(callback + "?code=test&state=" + url.searchParams.get("state"), {
+        headers: { Cookie: cookies(start) },
+      }),
+    );
+
+  if (abandonFirst) {
+    await complete();
+  }
+
+  const response = await complete();
 
   expect(profileRequested).toBe(["", "mismatch", "redirect"].includes(fault));
 
   return cookies(response);
 }
 
-config.AUTH_DB.exec(readFileSync(new URL("../migrations/0001_auth.sql", import.meta.url), "utf8"));
-
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -186,7 +188,45 @@ it("checks current membership even for active sessions", async () => {
   expect(await authorize({ ...config, INTERVIEWER_SUBS: " , " }, headers)).toBe(503);
 });
 
-it("exposes no account-linking or password endpoints", async () => {
+// A second click on Auth's Allow button cancels the first callback before the
+// browser sees its response, so the browser repeats it with the same cookies.
+it("signs in when the browser abandons the first callback", async () => {
+  const headers = new Headers({ cookie: await login("", true) });
+  expect(await authorize(config, headers)).toBe("operator");
+});
+
+it("ends the browser session a day after sign-in", async () => {
+  const headers = new Headers({ cookie: await login() });
+  const signedIn = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(signedIn + 23 * 3_600_000);
+  expect(await authorize(config, headers)).toBe("operator");
+  vi.setSystemTime(signedIn + 25 * 3_600_000);
+  expect(await authorize(config, headers)).toBe(401);
+});
+
+it("keeps provider tokens out of the browser", async () => {
+  expect(await login()).not.toContain("account_data");
+});
+
+it("limits sign-in attempts by address", async () => {
+  config.SESSION_RATE_LIMITER.limit.mockResolvedValueOnce({ success: false });
+
+  const response = await POST(
+    new Request(origin + "/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "192.0.2.1" },
+    }),
+  );
+
+  expect(response.status).toBe(429);
+  expect(config.SESSION_RATE_LIMITER.limit).toHaveBeenLastCalledWith({ key: "sign-in:192.0.2.1" });
+});
+
+it("exposes no account-linking, password or profile-editing endpoints", async () => {
+  expect(
+    (await POST(new Request(origin + "/api/auth/update-user", { method: "POST" }))).status,
+  ).toBe(404);
   expect(
     (await POST(new Request(origin + "/api/auth/link-social", { method: "POST" }))).status,
   ).toBe(404);
@@ -195,7 +235,7 @@ it("exposes no account-linking or password endpoints", async () => {
   ).toBe(404);
 });
 
-it("invalidates the local session without an upstream logout", async () => {
+it("clears the browser session without an upstream logout", async () => {
   const headers = new Headers({
     cookie: await login(),
     origin,
@@ -207,10 +247,17 @@ it("invalidates the local session without an upstream logout", async () => {
   );
 
   expect(response.ok).toBe(true);
-  expect(await authorize(config, headers)).toBe(401);
+
+  const cleared = response.headers
+    .getSetCookie()
+    .filter((value) => /; Max-Age=0(;|$)/u.test(value));
+
+  for (const name of ["session_token", "session_data"]) {
+    expect(cleared.some((value) => value.split("=")[0]?.endsWith(name))).toBe(true);
+  }
 });
 
-it.each(["logout", "removal"])("revokes every tab and prevents reuse after %s", async (reason) => {
+it("ends every tab and prevents reuse after removal from the allowlist", async () => {
   const { POST: check } = await import("@/app/api/socket-check/route");
   const { POST: issue } = await import("@/app/api/session/route");
 
@@ -247,16 +294,9 @@ it.each(["logout", "removal"])("revokes every tab and prevents reuse after %s", 
   expect(await statuses()).toEqual([204, 204]);
 
   try {
-    if (reason === "logout") {
-      await POST(
-        new Request(origin + "/api/auth/sign-out", { method: "POST", headers, body: "{}" }),
-      );
-    } else {
-      config.INTERVIEWER_SUBS = "other";
-    }
-
+    config.INTERVIEWER_SUBS = "other";
     expect(await statuses()).toEqual([401, 401]);
-    expect((await start()).status).toBe(reason === "logout" ? 401 : 403);
+    expect((await start()).status).toBe(403);
   } finally {
     config.INTERVIEWER_SUBS = "other, operator";
   }

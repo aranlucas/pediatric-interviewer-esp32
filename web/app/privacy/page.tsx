@@ -70,10 +70,12 @@ export default function PrivacyPage() {
             redacted and reviewed before an operator copies it into that collection.
           </p>
           <p>
-            Sidequest provides sign-in. The app stores account details and sessions in Cloudflare
-            D1. Sign-out ends the local session only. There is no self-service deletion control.
-            Retention and deletion for a hosted deployment are controlled by its operator. If you
-            use a deployment you do not control, ask that operator about its retention policy.
+            Sidequest provides sign-in. The app keeps your account details and session in an
+            encrypted cookie in your browser for up to 24 hours, not in a database. Sign-out clears
+            that cookie; an interview already connected continues until it ends or disconnects.
+            There is no self-service deletion control for reports. Retention and deletion for a
+            hosted deployment are controlled by its operator. If you use a deployment you do not
+            control, ask that operator about its retention policy.
           </p>
         </section>
 

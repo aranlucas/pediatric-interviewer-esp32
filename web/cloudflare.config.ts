@@ -16,7 +16,6 @@ export default defineConfig({
       headSamplingRate: 1,
     },
     env: {
-      AUTH_DB: bindings.d1({ name: "angry-cat-auth", id: process.env.AUTH_DATABASE_ID }),
       BETTER_AUTH_URL: bindings.text(
         process.env.BETTER_AUTH_URL ?? "https://angry-cat-oral-boards.aranlucas.workers.dev",
       ),

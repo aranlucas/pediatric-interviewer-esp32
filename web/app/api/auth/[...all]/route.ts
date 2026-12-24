@@ -17,6 +17,15 @@ async function handle(request: Request) {
   try {
     const { env } = await workerContext();
 
+    if (path === "/api/auth/sign-in/social") {
+      const key = `sign-in:${request.headers.get("CF-Connecting-IP") ?? "local"}`;
+      const { success } = await env.SESSION_RATE_LIMITER.limit({ key });
+
+      if (!success) {
+        return new Response(null, { status: 429 });
+      }
+    }
+
     return await createAuth(env, !logout).handler(request);
   } catch {
     return denied(503);

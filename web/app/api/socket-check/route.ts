@@ -1,9 +1,10 @@
 import { workerContext } from "@/lib/worker-context";
-import { sessionActive } from "@/lib/auth";
+import { subjects } from "@/lib/auth";
 import { verifyAccessToken } from "@/lib/server-auth";
 
 // The interviewer enforces ticket expiry at upgrade. Thereafter this signed
-// reference identifies a live local session only and grants no room access.
+// reference only identifies who connected, so removal from the allowlist ends
+// the interview. Sign-out cannot: the session exists only in the browser.
 export async function POST(request: Request) {
   const { env } = await workerContext();
 
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
     0,
   );
 
-  const active = ticket?.sid && (await sessionActive(env, ticket.sid));
+  const active = ticket?.owner && subjects(env).has(ticket.owner);
 
   return new Response(null, {
     status: active ? 204 : 401,
