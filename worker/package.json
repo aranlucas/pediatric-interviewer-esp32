@@ -10,7 +10,7 @@
     "format": "oxfmt --config oxfmt.config.ts --write .",
     "format:check": "oxfmt --config oxfmt.config.ts --check .",
     "deploy": "cf deploy",
-    "dev": "portless run --name api.pediatric-interviewer-esp32 cf dev",
+    "dev": "varlock run --inject vars -- portless run --name api.pediatric-interviewer-esp32 cf dev",
     "generate-types": "cf workers types",
     "simulate:interview": "node tools/simulate-interview.mjs",
     "simulate:suite": "node tools/simulate-suite.mjs",
@@ -34,6 +34,7 @@
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
+    "varlock": "1.26.0",
     "vite": "^8.4.5",
     "vitest": "^5.0.5",
     "ws": "^8.23.4"

@@ -6,14 +6,11 @@ exchanges, Gemini Live for voice, and private R2 objects for completed reviews.
 ## Local development
 
 Install workspace dependencies from the [repository root](../README.md#web-and-worker-development).
-Create an ignored `worker/.dev.vars` with development values:
-
-```text
-DEVICE_TOKEN=...
-ZEROROUTER_API_KEY=...
-WEB_TOKEN_SECRET=...
-WEB_ORIGINS=https://pediatric-interviewer-esp32.localhost
-```
+`pnpm dev` checks the variables in [.env.schema](.env.schema) with
+[Varlock](https://varlock.dev) and gets the secrets from Infisical through
+`devsecrets`, a script in the maintainer's homelab repo. Without it, set
+`NO_DEVSECRETS=true` and put your own values in an ignored `worker/.env.local`.
+A `worker/.dev.vars` file replaces all of these, so delete an old one.
 
 `DEVICE_TOKEN` authenticates devices; `ZEROROUTER_API_KEY` stays server-side.
 Create it as an app key (`sk-cp-`) in [ZeroRouter](https://zerorouter.fly.dev), which routes the
