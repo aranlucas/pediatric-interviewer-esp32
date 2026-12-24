@@ -336,6 +336,25 @@ void flushDisplay() {
 #endif
 }
 
+/** Sends only the columns and rows holding the cat, not the whole screen. */
+void flushCatFrame() {
+#if defined(ANGRY_CAT_SIMULATOR)
+  flushDisplay();
+#else
+  // Start at row 0: over QSPI the AXS15231B may ignore the row address and
+  // write from the top, so a window starting at kPetY could land too high.
+  constexpr int kStripHeight = kPetY + kAngryCatFrameHeight;
+  uint16_t *row = display.getFramebuffer() + kPetX;
+  panel.startWrite();
+  panel.writeAddrWindow(kPetX, 0, kAngryCatFrameWidth, kStripHeight);
+  for (int y = 0; y < kStripHeight; ++y) {
+    panel.writePixels(row, kAngryCatFrameWidth);
+    row += kScreenWidth;
+  }
+  panel.endWrite();
+#endif
+}
+
 void drawCatFrame() {
   display.fillRect(kPetX, kPetY, kAngryCatFrameWidth, kAngryCatFrameHeight,
                    kPetCard);
@@ -863,14 +882,18 @@ void updateAnimation() {
   const uint8_t frame = absoluteFrame();
   if (millis() - lastFrameMs < kAngryCatFrameDurationsMs[frame])
     return;
-  ++currentFrame;
   const AngryCatAnimationClip &clip = animationClip();
-  if (currentFrame >= clip.frameCount) {
-    currentFrame = clip.loops ? 0 : clip.frameCount - 1;
+  if (currentFrame + 1 < clip.frameCount) {
+    ++currentFrame;
+  } else if (clip.loops) {
+    currentFrame = 0;
+  } else {
+    // The clip holds its last frame, which is already on screen.
+    return;
   }
   lastFrameMs = millis();
   drawCatFrame();
-  flushDisplay();
+  flushCatFrame();
 }
 
 uint8_t probeI2cDevice(uint8_t address) {
