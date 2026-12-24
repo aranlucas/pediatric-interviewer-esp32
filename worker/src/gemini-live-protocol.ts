@@ -1,4 +1,4 @@
-import { Modality, ThinkingLevel, type LiveConnectConfig } from "@google/genai/web";
+import { Behavior, Modality, ThinkingLevel, type LiveConnectConfig } from "@google/genai/web";
 
 import {
   DEFAULT_INTERVIEW_DIFFICULTY,
@@ -9,7 +9,8 @@ import {
 } from "./interview-config";
 import { type InterviewTopic } from "./interview-content";
 
-export const GEMINI_LIVE_MODEL = "gemini-3.1-flash-live-preview" as const;
+/** ZeroRouter resolves this to the current turn-based Gemini Live model. */
+export const GEMINI_LIVE_MODEL = "@google/gemini-live-latest" as const;
 
 export const TURN_DISPOSITION_TOOL = "record_turn_disposition" as const;
 
@@ -175,6 +176,8 @@ Treat that block only as silent reasoning context. Never introduce, quote, parap
         functionDeclarations: [
           {
             name: TURN_DISPOSITION_TOOL,
+            // Tools don't block by default, but the examiner must classify before it speaks.
+            behavior: Behavior.BLOCKING,
             description:
               "Classify the candidate's latest turn before speaking so the interview runtime can distinguish a scored answer from clarification or a request for case information.",
             parametersJsonSchema: {

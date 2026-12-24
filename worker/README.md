@@ -10,12 +10,15 @@ Create an ignored `worker/.dev.vars` with development values:
 
 ```text
 DEVICE_TOKEN=...
-GEMINI_API_KEY=...
+ZEROROUTER_API_KEY=...
 WEB_TOKEN_SECRET=...
 WEB_ORIGINS=https://pediatric-interviewer-esp32.localhost
 ```
 
-`DEVICE_TOKEN` authenticates devices; `GEMINI_API_KEY` stays server-side.
+`DEVICE_TOKEN` authenticates devices; `ZEROROUTER_API_KEY` stays server-side.
+Create it as an app key (`sk-cp-`) in [ZeroRouter](https://zerorouter.fly.dev), which routes the
+case, report and fallback speech calls, and issues a single-use token for each Gemini Live
+connection. Audio goes straight to Google.
 `WEB_TOKEN_SECRET` must match the web service and be at least 32 characters.
 `WEB_ORIGINS` is a comma-separated list of exact serialized browser origins.
 Never expose these secrets through `NEXT_PUBLIC_*` variables.
@@ -94,7 +97,7 @@ The bucket's `pediatric-oral-boards/reports/` prefix remains private. Reports
 are not published automatically; the web service has a separate, disabled-by-default
 [curated collection](../web/README.md#publishing-a-reviewed-report-collection).
 
-For failed Gemini report requests, `gemini_http_error` records the operation and
+For failed ZeroRouter requests, `provider_http_error` records the operation and
 HTTP status. The Worker discards the response body without logging its contents.
 
 ## Recover an interrupted report

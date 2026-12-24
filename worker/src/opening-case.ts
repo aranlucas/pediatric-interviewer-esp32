@@ -1,14 +1,13 @@
 import { z } from "zod";
 
-import { GoogleGenAI } from "@google/genai/web";
-
 import { difficultyInstruction, type InterviewDifficulty } from "./interview-config";
 import { type InterviewTopic } from "./interview-content";
 import { isValidOpeningCasePresentation } from "./gemini-live-protocol";
 import { workerLog } from "./log";
+import { structuredCompletion, type StructuredRequest } from "./zerorouter";
 
-/** Stable, low-latency structured-output model used before the Live session. */
-export const GEMINI_OPENING_CASE_MODEL = "gemini-3.5-flash-lite" as const;
+/** The candidate waits for the case, so ask ZeroRouter for a fast model. */
+export const OPENING_CASE_MODEL = "auto:fast" as const;
 
 const MAX_OPENING_CASE_RESPONSE_CHARACTERS = 4_000;
 
@@ -18,10 +17,7 @@ const MIN_VIGNETTE_WORDS = 20;
 
 const MAX_VIGNETTE_WORDS = 60;
 
-export const OPENING_CASE_REQUEST_OPTIONS = {
-  timeout: 20_000,
-  maxRetries: 1,
-} as const;
+const OPENING_CASE_TIMEOUT_MS = 20_000;
 
 const openingCaseJsonSchema = {
   type: "object",
@@ -36,15 +32,17 @@ const openingCaseJsonSchema = {
   required: ["vignette"],
 } as const;
 
-export function openingCaseInteraction(topic: InterviewTopic, difficulty: InterviewDifficulty) {
+export function openingCaseRequest(
+  topic: InterviewTopic,
+  difficulty: InterviewDifficulty,
+): StructuredRequest {
   return {
-    model: GEMINI_OPENING_CASE_MODEL,
-    store: false,
-    system_instruction:
+    model: OPENING_CASE_MODEL,
+    system:
       "Generate one synthetic pediatric dentistry oral-board opening vignette. " +
       "This is educational simulation content, not patient-specific medical advice. " +
       "Follow the requested domain boundary exactly and return only the schema-constrained JSON.",
-    input:
+    user:
       `Domain: ${topic.label}\n\n` +
       `Objectives: ${topic.objectives}\n\n` +
       `Case boundary: ${topic.caseScope}\n\n` +
@@ -53,15 +51,10 @@ export function openingCaseInteraction(topic: InterviewTopic, difficulty: Interv
       "Start with the child's age and presenting situation. Include only facts a candidate would reasonably receive at presentation. " +
       "Do not reveal the diagnosis, hidden findings, ideal plan, or answer. Do not ask a question. " +
       'Do not include "Here is your case" or "Are you ready to begin"; the runtime adds the case introduction and intentionally has no readiness gate.',
-    response_format: {
-      type: "text" as const,
-      mime_type: "application/json" as const,
-      schema: openingCaseJsonSchema,
-    },
-    generation_config: {
-      thinking_level: "minimal" as const,
-      max_output_tokens: 256,
-    },
+    schema: openingCaseJsonSchema,
+    // Leaves room for reasoning tokens, which count against the limit on some models.
+    maxTokens: 2_048,
+    timeoutMs: OPENING_CASE_TIMEOUT_MS,
   };
 }
 
@@ -74,9 +67,9 @@ function wordCount(value: string): number {
  * Schema conformance is not semantic validation, so every safety and product
  * boundary is checked again before the text can enter Durable Object state.
  */
-export function parseOpeningCaseResponse(outputText: string | undefined): string {
+export function parseOpeningCaseResponse(outputText: string): string {
   if (!outputText || outputText.length > MAX_OPENING_CASE_RESPONSE_CHARACTERS) {
-    throw new Error("Gemini opening case returned an empty or oversized response.");
+    throw new Error("Opening case returned an empty or oversized response.");
   }
 
   let parsed: unknown;
@@ -84,13 +77,13 @@ export function parseOpeningCaseResponse(outputText: string | undefined): string
   try {
     parsed = JSON.parse(outputText);
   } catch {
-    throw new Error("Gemini opening case returned invalid JSON.");
+    throw new Error("Opening case returned invalid JSON.");
   }
 
   const result = z.object({ vignette: z.string() }).safeParse(parsed);
 
   if (!result.success) {
-    throw new Error("Gemini opening case omitted the vignette.");
+    throw new Error("Opening case omitted the vignette.");
   }
 
   const rawVignette = result.data.vignette;
@@ -109,13 +102,13 @@ export function parseOpeningCaseResponse(outputText: string | undefined): string
     vignette.includes("?") ||
     /\bare you ready to begin\b/iu.test(vignette)
   ) {
-    throw new Error("Gemini opening case violated the spoken vignette boundary.");
+    throw new Error("Opening case violated the spoken vignette boundary.");
   }
 
   const casePresentation = `Here is your case. ${vignette}`;
 
   if (!isValidOpeningCasePresentation(casePresentation)) {
-    throw new Error("Gemini opening case failed runtime validation.");
+    throw new Error("Opening case failed runtime validation.");
   }
 
   return casePresentation;
@@ -127,29 +120,29 @@ export async function generateOpeningCase(
   difficulty: InterviewDifficulty,
 ): Promise<string> {
   if (!apiKey.trim()) {
-    throw new Error("GEMINI_API_KEY is not configured.");
+    throw new Error("ZEROROUTER_API_KEY is not configured.");
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= MAX_OPENING_CASE_ATTEMPTS; attempt += 1) {
     try {
       // oxlint-disable-next-line eslint/no-await-in-loop -- retry only after the previous request or validation has failed
-      const interaction = await ai.interactions.create(
-        openingCaseInteraction(topic, difficulty),
-        OPENING_CASE_REQUEST_OPTIONS,
+      const text = await structuredCompletion(
+        apiKey,
+        openingCaseRequest(topic, difficulty),
+        "opening case",
       );
 
-      return parseOpeningCaseResponse(interaction.output_text);
+      return parseOpeningCaseResponse(text);
     } catch (error) {
       lastError = error;
-      workerLog("warn", "gemini_opening_case_retry", {
+      workerLog("warn", "opening_case_retry", {
         attempt,
         reason: error instanceof Error ? error.message.slice(0, 160) : "unknown failure",
       });
     }
   }
 
-  throw new Error("Gemini could not generate a valid opening case.", { cause: lastError });
+  throw new Error("Could not generate a valid opening case.", { cause: lastError });
 }
