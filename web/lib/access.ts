@@ -1,5 +1,5 @@
 import { workerContext } from "@/lib/worker-context";
-import { authorize, authorizedSession } from "./auth";
+import { authorize } from "./auth";
 
 export async function principal(headers: Headers) {
   try {
@@ -27,14 +27,4 @@ export function denied(status: number) {
 
 export function isDenied(value: string | number): value is number {
   return Number.isInteger(value);
-}
-
-export async function socketSession(headers: Headers) {
-  try {
-    const { env } = await workerContext();
-
-    return await authorizedSession(env, headers);
-  } catch {
-    return 503;
-  }
 }

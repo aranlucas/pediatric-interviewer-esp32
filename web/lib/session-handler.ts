@@ -1,4 +1,4 @@
-import { socketSession, denied } from "./access";
+import { denied, isDenied, principal } from "./access";
 import {
   type AccessTokenScope,
   createAccessToken,
@@ -53,13 +53,11 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
       return json({ error: "invalid_room" }, 400);
     }
 
-    const session = await socketSession(request.headers);
+    const user = await principal(request.headers);
 
-    if (!(session instanceof Object)) {
-      return denied(session);
+    if (isDenied(user)) {
+      return denied(user);
     }
-
-    const user = session.sub;
 
     let env: SessionEnv;
 
@@ -119,8 +117,7 @@ export function createSessionHandler(environment: () => Promise<EnvironmentConte
     const signToken = (scope: AccessTokenScope, ttl: number) =>
       createAccessToken(secret, {
         v: 1,
-        sid: scope === "connect" ? session.sid : undefined,
-        owner: scope === "connect" ? undefined : user,
+        owner: user,
         sub: room,
         exp: now + ttl,
         scope,

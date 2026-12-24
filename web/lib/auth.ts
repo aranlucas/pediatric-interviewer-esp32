@@ -2,14 +2,14 @@ import { betterAuth } from "better-auth";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { z } from "zod";
 import { decodeJwt, decodeProtectedHeader } from "jose";
-import type { DatabaseSync } from "node:sqlite";
 
 const providerId = "sidequest";
 const scopes = ["openid", "profile", "email"];
 const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 
+const SESSION_TTL_SECONDS = 86_400;
+
 type Config = {
-  AUTH_DB: D1Database | DatabaseSync;
   BETTER_AUTH_URL: string;
   BETTER_AUTH_CLIENT_ID: string;
   BETTER_AUTH_CLIENT_SECRET: string;
@@ -42,25 +42,35 @@ export function createAuth(env: Config, withProvider: boolean) {
   const allowed = subjects(env);
 
   if (
-    !env.AUTH_DB ||
     !allowed.size ||
     !env.BETTER_AUTH_CLIENT_ID?.trim() ||
     !env.BETTER_AUTH_CLIENT_SECRET?.trim() ||
     !env.BETTER_AUTH_URL?.trim() ||
     !(env.BETTER_AUTH_SECRET?.trim().length >= 32)
   ) {
-    throw new Error("Configure AUTH_DB, Better Auth credentials, URL and INTERVIEWER_SUBS");
+    throw new Error("Configure Better Auth credentials, URL and INTERVIEWER_SUBS");
   }
 
   // Session reads and local logout need no network access to the issuer.
   const auth = betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
-    database: env.AUTH_DB,
-    account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
-    session: { expiresIn: 86400, disableSessionRefresh: true },
+    // Without a database, the encrypted session cookie is the only session record.
+    // Provider tokens are used once at sign-in, so they are not kept in a cookie.
+    account: { storeAccountCookie: false, accountLinking: { enabled: false } },
+    // Set only from the verified profile: the auth route exposes no endpoint that edits a user.
+    user: { additionalFields: { sub: { type: "string", required: true } } },
+    session: {
+      expiresIn: SESSION_TTL_SECONDS,
+      cookieCache: {
+        enabled: true,
+        strategy: "jwe",
+        maxAge: SESSION_TTL_SECONDS,
+        refreshCache: false,
+      },
+    },
     advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
-    rateLimit: { enabled: withProvider, storage: "database" },
+    rateLimit: { enabled: false },
     plugins: withProvider
       ? [
           genericOAuth({
@@ -75,6 +85,7 @@ export function createAuth(env: Config, withProvider: boolean) {
                 pkce: true,
                 requireIdTokenVerification: true,
                 disableProviderLogout: true,
+                mapProfileToUser: (info) => ({ sub: info.sub }),
                 // genericOAuth verifies the ID token and nonce before invoking this hook.
                 async getUserInfo(tokens) {
                   if (
@@ -129,53 +140,16 @@ export function createAuth(env: Config, withProvider: boolean) {
   return auth;
 }
 
-export async function authorizedSession(env: Config, headers: Headers) {
+export async function authorize(env: Config, headers: Headers) {
   try {
-    const auth = createAuth(env, false);
-    const session = await auth.api.getSession({ headers });
+    const session = await createAuth(env, false).api.getSession({ headers });
 
     if (!session) {
       return 401;
     }
 
-    const accounts = await auth.api.listUserAccounts({ headers });
-    const sub = accounts.find((account) => account.providerId === providerId)?.accountId;
-
-    return sub && subjects(env).has(sub) ? { sub, sid: session.session.id } : 403;
+    return subjects(env).has(session.user.sub) ? session.user.sub : 403;
   } catch {
     return 503;
   }
-}
-
-export async function authorize(env: Config, headers: Headers) {
-  const session = await authorizedSession(env, headers);
-
-  return session instanceof Object ? session.sub : session;
-}
-
-const liveSession = z.object({ userId: z.string(), expiresAt: z.coerce.date() });
-const linkedAccount = z.object({ accountId: z.string() });
-
-export async function sessionActive(env: Config, sid: string) {
-  const { adapter } = await createAuth(env, false).$context;
-
-  const session = liveSession.safeParse(
-    await adapter.findOne({ model: "session", where: [{ field: "id", value: sid }] }),
-  );
-
-  if (!session.success || session.data.expiresAt.getTime() <= Date.now()) {
-    return false;
-  }
-
-  const account = linkedAccount.safeParse(
-    await adapter.findOne({
-      model: "account",
-      where: [
-        { field: "userId", value: session.data.userId },
-        { field: "providerId", value: providerId },
-      ],
-    }),
-  );
-
-  return account.success && subjects(env).has(account.data.accountId);
 }

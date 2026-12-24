@@ -51,7 +51,7 @@ Web tokens use HMAC-SHA256 over the base64url JSON payload:
 <base64url-json>.<base64url-signature>
 ```
 
-A connect ticket includes a signed local session ID (sid) and expires in 60 seconds. AUTH_SERVICE calls the web Worker at upgrade and every five seconds thereafter to verify the session and current allowlist. A failed check closes both sockets. A separate Secure, HttpOnly
+A connect ticket includes the signed-in account's ID (`owner`) and expires in 60 seconds. AUTH_SERVICE calls the web Worker at upgrade and every five seconds thereafter to check that account against the current allowlist. A failed check closes both sockets. A separate Secure, HttpOnly
 download cookie binds the room to the signed-in subject. Only after checking
 both does the web service sign a 30-second proxy credential. The interviewer
 rejects browser download cookies and legacy report tokens. See the
