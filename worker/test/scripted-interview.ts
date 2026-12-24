@@ -5,7 +5,11 @@ import { parseInterviewerDeviceMessage } from "../src/interviewer-protocol";
 type Exchange = { question: string; answer: string };
 
 export async function* scriptedInterview() {
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 8787 });
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: Number(process.env.PORT) || 8787,
+  });
+
   const question = "How would you introduce the visit?";
   const state = { topicId: "behavior_guidance", currentQuestion: question, reportId: "" };
   const exchanges: Exchange[] = [];
