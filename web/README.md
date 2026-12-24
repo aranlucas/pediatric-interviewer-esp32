@@ -65,9 +65,11 @@ post-logout URI. Shared Auth retains its own session.
 
 - Provision a dedicated D1 database named `angry-cat-auth` for `AUTH_DB` and
   apply [0001_auth.sql](migrations/0001_auth.sql) once to the empty database.
+  Production already has one, with this migration applied; its ID is in
+  [Rollout](#rollout).
   Existing R2 artifacts and room IDs require no migration. For emulated D1
   and R2, see [Local development](#local-development).
-- Set `AUTH_DATABASE_ID` for production builds and `BETTER_AUTH_URL` to the
+- Set `AUTH_DATABASE_ID` for [production builds](#rollout) and `BETTER_AUTH_URL` to the
   callback origin. For interactive development use the registered HTTPS development host with isolated Workers, D1 and R2. Point both INTERVIEWER_SERVICE and AUTH_SERVICE at the development pair and configure WEB_ORIGINS and NEXT_PUBLIC_AGENT_HOST accordingly. Loopback development uses mocked sign-in only. Optionally export comma-separated `OPERATOR_SUBS`
   at build time for trusted operators who may recover interviews and read
   any private report by ID. These IDs must also appear in `INTERVIEWER_SUBS`.
@@ -114,12 +116,16 @@ library route separate from the private prefix.
 
 Deploy the [interviewer Worker first](../worker/README.md#provisioning-and-rollout).
 Supply the matching `WEB_TOKEN_SECRET` in ignored `web/.dev.vars.production`.
-From `web/`:
+`AUTH_DATABASE_ID` pins the build to the production `angry-cat-auth` D1 database.
+The ID is not a secret. Set it on every production build, including one made by
+`pnpm run deploy`. The dry run prints the same bindings with or without it, so
+`jq` checks the built config instead. From `web/`:
 
 ```sh
 pnpm test
 pnpm check
-pnpm build:worker
+AUTH_DATABASE_ID=cdd450e2-25c8-4c6a-bcff-dc5a18198e24 pnpm build:worker
+jq -e .env.AUTH_DB.id .cloudflare/output/v1/workers/default/worker.config.json
 pnpm exec cf deploy --prebuilt --dry-run
 pnpm exec cf deploy --prebuilt --secrets-file .dev.vars.production
 ```
