@@ -94,7 +94,8 @@ export function createAuth(env: Config, withProvider: boolean) {
 
                   const response = await fetch(issuer + "/oauth2/userinfo", {
                     headers: { Authorization: "Bearer " + tokens.accessToken },
-                    redirect: "error",
+                    // Workers reject "error"; "manual" leaves a redirect as a failed response.
+                    redirect: "manual",
                     signal: AbortSignal.timeout(5000),
                   });
 
