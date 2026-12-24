@@ -49,12 +49,12 @@ import {
   PcmInputRateGuard,
 } from "./live-session-lifecycle";
 import {
-  GEMINI_TTS_MODEL,
+  OPENING_TTS_MODEL,
   type OpeningSpeech,
   type synthesizeOpeningSpeech,
 } from "./opening-speech";
 import { CLOUDFLARE_TTS_MODEL, type synthesizeCloudflareSpeech } from "./cloudflare-speech";
-import { GEMINI_OPENING_CASE_MODEL, type generateOpeningCase } from "./opening-case";
+import { OPENING_CASE_MODEL, type generateOpeningCase } from "./opening-case";
 import {
   GEMINI_LIVE_MODEL,
   geminiFirstQuestionTurn,
@@ -173,7 +173,7 @@ type ReconnectTask = ReconnectRequest & {
 
 export type InterviewerEnv = {
   AI?: Ai;
-  GEMINI_API_KEY: string;
+  ZEROROUTER_API_KEY: string;
   INTERVIEW_REPORTS: ReportStore;
 };
 
@@ -2027,7 +2027,7 @@ export class InterviewerCore {
 
     const topic = buildInterviewTopic(configuration.topicIds);
 
-    if (!this.env.GEMINI_API_KEY.trim()) {
+    if (!this.env.ZEROROUTER_API_KEY.trim()) {
       this.sendJSON(connection, { type: "error", message: "Gemini Live is not configured." });
 
       return;
@@ -2090,7 +2090,7 @@ export class InterviewerCore {
       // boundary simultaneously—a behavior that proved stochastic in
       // production even with retries.
       const openingCaseText = await this.services.generateOpeningCase(
-        this.env.GEMINI_API_KEY,
+        this.env.ZEROROUTER_API_KEY,
         topic,
         configuration.difficulty,
       );
@@ -2970,7 +2970,7 @@ export class InterviewerCore {
   /**
    * Keep exact opening speech available when either provider is rate-limited.
    * Cloudflare's native binding is primary because it returns the device's raw
-   * PCM format directly; Gemini's separately validated TTS path is fallback.
+   * PCM format directly; ZeroRouter's Gemini voice is fallback.
    */
   async synthesizeReliableOpeningSpeech(text: string): Promise<OpeningSpeech> {
     if (this.env.AI) {
@@ -2983,7 +2983,7 @@ export class InterviewerCore {
       }
     }
 
-    return this.services.synthesizeOpeningSpeech(this.env.GEMINI_API_KEY, text);
+    return this.services.synthesizeOpeningSpeech(this.env.ZEROROUTER_API_KEY, text);
   }
 
   async openingCaseSpeechForPlayback(text: string): Promise<OpeningSpeech> {
@@ -3584,7 +3584,7 @@ export class InterviewerCore {
     }
 
     return {
-      apiKey: this.env.GEMINI_API_KEY,
+      apiKey: this.env.ZEROROUTER_API_KEY,
       reportId,
       sessionId: this.name,
       interviewGeneration,
@@ -3781,11 +3781,11 @@ export class InterviewerCore {
 }
 
 export const pediatricInterviewerModels = {
-  openingCase: GEMINI_OPENING_CASE_MODEL,
+  openingCase: OPENING_CASE_MODEL,
   conversation: GEMINI_LIVE_MODEL,
   transcription: GEMINI_LIVE_MODEL,
   speech: GEMINI_LIVE_MODEL,
   cloudflareOpeningSpeech: CLOUDFLARE_TTS_MODEL,
-  openingSpeechFallback: GEMINI_TTS_MODEL,
+  openingSpeechFallback: OPENING_TTS_MODEL,
   evaluation: EVALUATION_MODEL,
 } as const;

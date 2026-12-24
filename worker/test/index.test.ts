@@ -9,8 +9,7 @@ import {
   resolveInterviewConfiguration,
 } from "@/interview-config";
 import {
-  shouldRetryGeminiError,
-  GeminiProviderError,
+  shouldRetryProviderError,
   buildCheatsheetMarkdown,
   buildInterviewCheatsheet,
   buildInterviewMarkdown,
@@ -44,23 +43,15 @@ import {
   finalizeInterviewReport,
 } from "@/interview-finalization";
 import { parseInterviewerDeviceMessage } from "@/interviewer-protocol";
-import {
-  decodeOpeningSpeech,
-  openingSpeechInteraction,
-  OPENING_TTS_REQUEST_OPTIONS,
-} from "@/opening-speech";
-import {
-  GEMINI_OPENING_CASE_MODEL,
-  openingCaseInteraction,
-  OPENING_CASE_REQUEST_OPTIONS,
-  parseOpeningCaseResponse,
-} from "@/opening-case";
+import { synthesizeOpeningSpeech } from "@/opening-speech";
+import { generateOpeningCase, parseOpeningCaseResponse } from "@/opening-case";
 import { resamplePcm16 } from "@/pcm-audio";
 import {
   CLOUDFLARE_TTS_MODEL,
   CLOUDFLARE_TTS_SAMPLE_RATE,
   synthesizeCloudflareSpeech,
 } from "@/cloudflare-speech";
+import { createLiveToken, ProviderHttpError } from "@/zerorouter";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -163,29 +154,51 @@ describe("Pediatric oral-board interviewer", () => {
     );
   });
 
-  it("builds a non-stored, bounded structured opening-case interaction", () => {
-    const interaction = openingCaseInteraction(PEDIATRIC_TOPICS[0], "standard");
+  it("asks for a fast, untraced, schema-constrained opening case", async () => {
+    const vignette =
+      "An anxious four-year-old child presents with intermittent lower molar pain, limited prior dental care, escalating distress in clinic, and a caregiver requesting completion of all necessary treatment today.";
 
-    expect(interaction).toMatchObject({
-      model: GEMINI_OPENING_CASE_MODEL,
-      store: false,
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(completion(JSON.stringify({ vignette })));
+
+    await expect(
+      generateOpeningCase("test-zerorouter-key", PEDIATRIC_TOPICS[0], "standard"),
+    ).resolves.toBe(`Here is your case. ${vignette}`);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://zerorouter.fly.dev/v1/chat/completions");
+    expect(init?.headers).toMatchObject({ "x-zerorouter-omit-trace": "1" });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
+      model: "auto:fast",
       response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          additionalProperties: false,
-          properties: { vignette: { type: "string" } },
-          required: ["vignette"],
+        type: "json_schema",
+        json_schema: {
+          strict: true,
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            properties: { vignette: { type: "string" } },
+            required: ["vignette"],
+          },
         },
       },
-      generation_config: {
-        thinking_level: "minimal",
-        max_output_tokens: 256,
-      },
     });
-    expect(interaction.input).toContain("Domain: Behavior Guidance");
-    expect(OPENING_CASE_REQUEST_OPTIONS).toEqual({ timeout: 20_000, maxRetries: 1 });
+    expect(parseProviderRequest(init?.body).user).toContain("Domain: Behavior Guidance");
+  });
+
+  it("asks again when the opening case is unusable", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => Promise.resolve(completion(JSON.stringify({ vignette: "Pain." }))));
+
+    await expect(
+      generateOpeningCase("test-zerorouter-key", PEDIATRIC_TOPICS[0], "standard"),
+    ).rejects.toThrow("Could not generate a valid opening case");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("turns a semantically valid structured vignette into the runtime-owned case", () => {
@@ -288,7 +301,7 @@ describe("Pediatric oral-board interviewer", () => {
 
   it("configures one Gemini Live session for audio, transcripts, and VAD", () => {
     const config = geminiLiveConfig(PEDIATRIC_TOPICS[0]);
-    expect(GEMINI_LIVE_MODEL).toBe("gemini-3.1-flash-live-preview");
+    expect(GEMINI_LIVE_MODEL).toBe("@google/gemini-live-latest");
     expect(config.responseModalities).toEqual(["AUDIO"]);
     expect(config.inputAudioTranscription).toEqual({});
     expect(config.outputAudioTranscription).toEqual({});
@@ -327,6 +340,7 @@ describe("Pediatric oral-board interviewer", () => {
         functionDeclarations: [
           expect.objectContaining({
             name: TURN_DISPOSITION_TOOL,
+            behavior: "BLOCKING",
             // SAFETY: Vitest consumes this JSON-schema matcher only as an expected value.
             parametersJsonSchema: expect.objectContaining({
               properties: {
@@ -481,14 +495,12 @@ describe("Pediatric oral-board interviewer", () => {
 
     const shortEvaluation = providerEvaluation(report.evaluation, 3);
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({
-        candidates: [{ content: { parts: [{ text: JSON.stringify(shortEvaluation) }] } }],
-      }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(completion(JSON.stringify(shortEvaluation)));
 
     const evaluation = await evaluateInterview(
-      "test-gemini-key",
+      "test-zerorouter-key",
       pulpTherapyTopic,
       transcript,
       8,
@@ -496,9 +508,9 @@ describe("Pediatric oral-board interviewer", () => {
     );
 
     expect(evaluation.exchanges).toHaveLength(3);
-    const requestBody = parseGeminiRequest(fetchMock.mock.calls[0][1]?.body);
+    const requestBody = parseProviderRequest(fetchMock.mock.calls[0][1]?.body);
     // The model must not pad a short interview back up to the configured target.
-    expect(requestBody.generationConfig.responseJsonSchema.properties.exchanges).toMatchObject({
+    expect(requestBody.properties.exchanges).toMatchObject({
       minItems: 3,
       maxItems: 3,
       items: {
@@ -512,20 +524,17 @@ describe("Pediatric oral-board interviewer", () => {
         },
       },
     });
-    expect(requestBody.systemInstruction.parts[0].text).toContain(
-      "This interview ended after 3 of 8 planned questions",
-    );
-    expect(requestBody.systemInstruction.parts[0].text).toContain("configured difficulty was hard");
+    expect(requestBody.system).toContain("This interview ended after 3 of 8 planned questions");
+    expect(requestBody.system).toContain("configured difficulty was hard");
     expect(
-      z.object({ configuration: z.json() }).parse(JSON.parse(requestBody.contents[0].parts[0].text))
-        .configuration,
+      z.object({ configuration: z.json() }).parse(JSON.parse(requestBody.user)).configuration,
     ).toEqual({
       questionCount: 8,
       difficulty: "hard",
     });
   });
 
-  it("requests a structured Gemini review and preserves the recorded transcript", async () => {
+  it("requests a structured review and preserves the recorded transcript", async () => {
     const report = sampleReport();
 
     const transcript = report.evaluation.exchanges.map(({ question, answer }) => ({
@@ -535,42 +544,32 @@ describe("Pediatric oral-board interviewer", () => {
 
     const modelEvaluation = providerEvaluation(report.evaluation);
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({
-        candidates: [
-          {
-            content: {
-              parts: [{ text: JSON.stringify(modelEvaluation) }],
-            },
-          },
-        ],
-      }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(completion(JSON.stringify(modelEvaluation)));
 
-    const evaluation = await evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript);
+    const evaluation = await evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript);
 
     expect(evaluation.exchanges[0]).toMatchObject(transcript[0]);
     const [requestUrl, requestInit] = fetchMock.mock.calls[0];
-    expect(requestUrl instanceof Request ? requestUrl.url : requestUrl.toString()).toContain(
-      "/models/gemini-3.5-flash-lite:generateContent",
+    expect(requestUrl instanceof Request ? requestUrl.url : requestUrl.toString()).toBe(
+      "https://zerorouter.fly.dev/v1/chat/completions",
     );
     expect(requestInit?.headers).toMatchObject({
-      "x-goog-api-key": "test-gemini-key",
+      Authorization: "Bearer test-zerorouter-key",
+      "x-zerorouter-omit-trace": "1",
     });
     expect(requestInit?.signal).toBeInstanceOf(AbortSignal);
-    const requestBody = parseGeminiRequest(requestInit?.body);
-    expect(requestBody.generationConfig).toMatchObject({
-      responseMimeType: "application/json",
-      maxOutputTokens: 8_192,
-    });
-    expect(requestBody.generationConfig.responseJsonSchema.properties.exchanges).toMatchObject({
+    const requestBody = parseProviderRequest(requestInit?.body);
+    expect(requestBody).toMatchObject({ model: "auto", maxTokens: 16_384 });
+    expect(requestBody.properties.exchanges).toMatchObject({
       minItems: 6,
       maxItems: 6,
     });
 
     const evaluationInput = z
       .object({ topic: z.object({ competencies: z.array(z.json()), blueprintWeight: z.number() }) })
-      .parse(JSON.parse(requestBody.contents[0].parts[0].text));
+      .parse(JSON.parse(requestBody.user));
 
     expect(evaluationInput.topic.competencies).toHaveLength(6);
     expect(evaluationInput.topic.blueprintWeight).toBe(8);
@@ -588,7 +587,7 @@ describe("Pediatric oral-board interviewer", () => {
     dropped.exchanges.pop();
     mockEvaluation(dropped);
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript),
     ).rejects.toThrow("expected array to have exactly 6 items");
 
     // Six rows that grade one answer twice also leave one ungraded.
@@ -596,7 +595,7 @@ describe("Pediatric oral-board interviewer", () => {
     repeated.exchanges[5].id = "q1";
     mockEvaluation(repeated);
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript),
     ).rejects.toThrow("graded 5 distinct exchanges; expected 6");
   });
 
@@ -607,7 +606,7 @@ describe("Pediatric oral-board interviewer", () => {
     graded.exchanges.reverse();
     mockEvaluation(graded);
 
-    const evaluation = await evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+    const evaluation = await evaluateInterview("test-zerorouter-key", pulpTherapyTopic, [
       { question: "One?", answer: "First." },
       { question: "Two?", answer: "Second." },
       { question: "Three?", answer: "Third." },
@@ -627,18 +626,18 @@ describe("Pediatric oral-board interviewer", () => {
     const transcript = [{ question: "One?", answer: "First." }];
     mockEvaluation(graded);
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript),
     ).resolves.toMatchObject({ outcome: "pass" });
 
     graded.exchanges[0].score = 1;
     mockEvaluation(graded);
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript),
     ).resolves.toMatchObject({ outcome: "borderline" });
 
     mockEvaluation({ ...graded, outcome: "not_yet" });
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript),
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript),
     ).resolves.toMatchObject({ outcome: "not_yet" });
   });
 
@@ -646,7 +645,7 @@ describe("Pediatric oral-board interviewer", () => {
     const fetchMock = mockEvaluation(providerEvaluation(sampleReport().evaluation, 1));
 
     await evaluateInterview(
-      "test-gemini-key",
+      "test-zerorouter-key",
       pulpTherapyTopic,
       [
         {
@@ -664,14 +663,14 @@ describe("Pediatric oral-board interviewer", () => {
       "Here is your case. A seven-year-old has a toothache.",
     );
 
-    const request = parseGeminiRequest(fetchMock.mock.lastCall?.[1]?.body);
+    const request = parseProviderRequest(fetchMock.mock.lastCall?.[1]?.body);
 
     const input = z
       .object({
         casePresentation: z.string(),
         exchanges: z.array(z.object({ turns: z.array(z.object({ text: z.string() })) })),
       })
-      .parse(JSON.parse(request.contents[0].parts[0].text));
+      .parse(JSON.parse(request.user));
 
     expect(input.casePresentation).toBe("Here is your case. A seven-year-old has a toothache.");
     expect(input.exchanges[0].turns.map(({ text }) => text)).toEqual([
@@ -704,16 +703,16 @@ describe("Pediatric oral-board interviewer", () => {
     // The model never repeats the transcript; the runtime reattaches it.
     mockEvaluation(providerEvaluation(report.evaluation));
 
-    const evaluation = await evaluateInterview("test-gemini-key", pulpTherapyTopic, transcript);
+    const evaluation = await evaluateInterview("test-zerorouter-key", pulpTherapyTopic, transcript);
 
     expect(evaluation.exchanges[0].followUps).toEqual(transcript[0].followUps);
     expect(evaluation.exchanges[1].followUps).toBeUndefined();
 
-    const requestBody = parseGeminiRequest(vi.mocked(globalThis.fetch).mock.calls[0][1]?.body);
+    const requestBody = parseProviderRequest(vi.mocked(globalThis.fetch).mock.calls[0][1]?.body);
 
     const evaluationInput = z
       .object({ exchanges: z.array(z.object({ turns: z.array(z.object({ kind: z.string() })) })) })
-      .parse(JSON.parse(requestBody.contents[0].parts[0].text));
+      .parse(JSON.parse(requestBody.user));
 
     expect(evaluationInput.exchanges[0].turns.map(({ kind }) => kind)).toEqual([
       "question",
@@ -723,12 +722,10 @@ describe("Pediatric oral-board interviewer", () => {
     ]);
     // Prompted content must be credited but must not score the same as
     // content the candidate volunteered.
-    expect(requestBody.systemInstruction.parts[0].text).toContain(
+    expect(requestBody.system).toContain(
       "content the candidate produced only after a probe is still demonstrated knowledge",
     );
-    expect(requestBody.systemInstruction.parts[0].text).toContain(
-      "is normally a 2 rather than a 3",
-    );
+    expect(requestBody.system).toContain("is normally a 2 rather than a 3");
   });
 
   it("builds a cheat sheet about answering, grounded in what needed probing", async () => {
@@ -738,20 +735,18 @@ describe("Pediatric oral-board interviewer", () => {
     ];
     const cheatsheet = sampleCheatsheet();
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({
-        candidates: [{ content: { parts: [{ text: JSON.stringify(cheatsheet) }] } }],
-      }),
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(completion(JSON.stringify(cheatsheet)));
 
     const built = await buildInterviewCheatsheet(
-      "test-gemini-key",
+      "test-zerorouter-key",
       pulpTherapyTopic,
       report.evaluation,
     );
 
     expect(built).toEqual(cheatsheet);
-    const requestBody = parseGeminiRequest(fetchMock.mock.calls[0][1]?.body);
+    const requestBody = parseProviderRequest(fetchMock.mock.calls[0][1]?.body);
 
     const input = z
       .object({
@@ -760,16 +755,14 @@ describe("Pediatric oral-board interviewer", () => {
           z.object({ probesAsked: z.number(), probeQuestions: z.array(z.string()) }),
         ),
       })
-      .parse(JSON.parse(requestBody.contents[0].parts[0].text));
+      .parse(JSON.parse(requestBody.user));
 
     expect(input.probedExchangeCount).toBe(1);
     expect(input.exchanges[0].probesAsked).toBe(1);
     expect(input.exchanges[0].probeQuestions).toEqual(["What would change that plan?"]);
     // The student sits a different case next time, so the aid must be about
     // structure rather than this vignette's clinical content.
-    expect(requestBody.systemInstruction.parts[0].text).toContain(
-      "not about this vignette's clinical facts",
-    );
+    expect(requestBody.system).toContain("not about this vignette's clinical facts");
   });
 
   it("renders the cheat sheet as its own document and inside the review", () => {
@@ -896,20 +889,8 @@ describe("Pediatric oral-board interviewer", () => {
     expect(source[0].followUps[0].answer).toBe("To prioritize safety.");
 
     vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        Response.json({
-          candidates: [
-            {
-              content: { parts: [{ text: JSON.stringify(providerEvaluation(report.evaluation)) }] },
-            },
-          ],
-        }),
-      )
-      .mockResolvedValueOnce(
-        Response.json({
-          candidates: [{ content: { parts: [{ text: JSON.stringify(sampleCheatsheet()) }] } }],
-        }),
-      );
+      .mockResolvedValueOnce(completion(JSON.stringify(providerEvaluation(report.evaluation))))
+      .mockResolvedValueOnce(completion(JSON.stringify(sampleCheatsheet())));
     const stored: ReportWrite[] = [];
 
     const bucket = {
@@ -925,7 +906,7 @@ describe("Pediatric oral-board interviewer", () => {
 
     const finalized = await finalizeInterviewReport(
       {
-        apiKey: "test-gemini-key",
+        apiKey: "test-zerorouter-key",
         reportId: "report-snapshot",
         sessionId: "session-snapshot",
         interviewGeneration: "generation-snapshot",
@@ -962,7 +943,7 @@ describe("Pediatric oral-board interviewer", () => {
 
     stored.length = 0;
     const generatedAt = finalized.report.generatedAt;
-    await addInterviewCheatsheet("test-gemini-key", topic, finalized.report, bucket, retry);
+    await addInterviewCheatsheet("test-zerorouter-key", topic, finalized.report, bucket, retry);
     expect(stored.map(({ key }) => key)).toEqual([
       "pediatric-oral-boards/reports/report-snapshot-cheatsheet.md",
       ...reportKeys,
@@ -995,11 +976,7 @@ function providerEvaluation(
 }
 
 function mockEvaluation(evaluation: ReturnType<typeof providerEvaluation>) {
-  return vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    Response.json({
-      candidates: [{ content: { parts: [{ text: JSON.stringify(evaluation) }] } }],
-    }),
-  );
+  return vi.spyOn(globalThis, "fetch").mockResolvedValue(completion(JSON.stringify(evaluation)));
 }
 
 function sampleReport(): StoredInterviewReport {
@@ -1092,75 +1069,60 @@ describe("Gemini Live turn boundaries", () => {
   });
 });
 
-describe("Gemini opening speech fallback", () => {
-  it("extracts mono PCM from the TTS provider's WAV output", () => {
+describe("opening speech fallback", () => {
+  it("speaks the exact text in the examiner's voice as raw device PCM", async () => {
     const pcm = Uint8Array.from([1, 0, 2, 0]);
-    expect(
-      decodeOpeningSpeech({
-        channels: 1,
-        data: Buffer.from(pcm16Wav(pcm)).toString("base64"),
-        mime_type: "audio/wav",
-        sample_rate: 24_000,
-      }),
-    ).toEqual({ pcm, sampleRate: 24_000 });
-  });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(pcm));
 
-  it("accepts bounded raw L16 with or without response metadata", () => {
-    const pcm = Uint8Array.from([1, 0, 2, 0]);
-    expect(
-      decodeOpeningSpeech({
-        channels: 1,
-        data: Buffer.from(pcm).toString("base64"),
-        mime_type: "audio/l16",
-        sample_rate: 24_000,
-      }),
-    ).toEqual({ pcm, sampleRate: 24_000 });
-    expect(
-      decodeOpeningSpeech({
-        channels: 1,
-        data: Buffer.from(pcm).toString("base64"),
-      }),
-    ).toEqual({ pcm, sampleRate: 24_000 });
-    expect(
-      decodeOpeningSpeech({
-        channels: 1,
-        data: Buffer.from(pcm).toString("base64"),
-        mime_type: "audio/L16;codec=pcm;rate=24000;channels=1;bits=16",
-      }),
-    ).toEqual({ pcm, sampleRate: 24_000 });
-  });
+    await expect(
+      synthesizeOpeningSpeech("test-zerorouter-key", " Here is\nyour case. "),
+    ).resolves.toEqual({ pcm, sampleRate: 24_000 });
 
-  it("requests private audio through the current Interactions contract", () => {
-    expect(openingSpeechInteraction("Here is your case.")).toEqual({
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://zerorouter.fly.dev/v1/audio/speech");
+    expect(init?.headers).toMatchObject({ "x-zerorouter-omit-trace": "1" });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(z.string().parse(init?.body))).toEqual({
       model: "gemini-3.1-flash-tts-preview",
       input: "Here is your case.",
-      store: false,
-      response_format: {
-        type: "audio",
-      },
-      generation_config: {
-        speech_config: [{ voice: "Charon" }],
-      },
+      voice: "Charon",
+      response_format: "pcm",
     });
-    expect(OPENING_TTS_REQUEST_OPTIONS).toEqual({ timeout: 30_000, maxRetries: 1 });
   });
 
-  it("rejects malformed or incompatible TTS output", () => {
-    const validData = Buffer.from([1, 0]).toString("base64");
-    expect(() => decodeOpeningSpeech(undefined)).toThrow(/no audio data/i);
-    expect(() =>
-      decodeOpeningSpeech({ data: validData, channels: 2, sample_rate: 24_000 }),
-    ).toThrow(/non-mono/i);
-    expect(() =>
-      decodeOpeningSpeech({ data: validData, mime_type: "audio/mp3", sample_rate: 24_000 }),
-    ).toThrow(/unexpected audio format/i);
-    expect(() =>
-      decodeOpeningSpeech({
-        data: Buffer.from([1]).toString("base64"),
-        mime_type: "audio/l16",
-        sample_rate: 24_000,
-      }),
-    ).toThrow(/invalid or oversized/i);
+  it.each([
+    ["a WAV container", pcm16Wav(Uint8Array.from([1, 0])), "unexpectedly returned a WAV"],
+    ["half a sample", Uint8Array.from([1]), "invalid PCM16 audio"],
+    ["oversized audio", new Uint8Array(2_400_002), "oversized audio"],
+  ])("rejects %s", async (_label, audio, message) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(Buffer.from(audio)));
+    await expect(synthesizeOpeningSpeech("test-zerorouter-key", "Hello.")).rejects.toThrow(message);
+  });
+});
+
+describe("Gemini Live token", () => {
+  it("exchanges the server key for one short-lived token and its model", async () => {
+    const issued = { protocol: "gemini-live", model: "gemini-live-1", token: "auth_tokens/one" };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(issued));
+
+    await expect(createLiveToken("test-zerorouter-key", GEMINI_LIVE_MODEL)).resolves.toEqual(
+      issued,
+    );
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://zerorouter.fly.dev/v1/live/tokens");
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer test-zerorouter-key" });
+    expect(JSON.parse(z.string().parse(init?.body))).toEqual({ model: GEMINI_LIVE_MODEL });
+  });
+
+  it("refuses a session for a protocol the examiner does not speak", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ protocol: "openai-realtime", model: "other", token: "ek_one" }),
+    );
+    await expect(createLiveToken("test-zerorouter-key", GEMINI_LIVE_MODEL)).rejects.toThrow(
+      z.ZodError,
+    );
   });
 });
 
@@ -1209,7 +1171,7 @@ describe("provider error retry boundary", () => {
     [429, true],
     [503, true],
   ] as const)(
-    "discards the Gemini %s body without changing retry decisions",
+    "discards the provider's %s body without changing retry decisions",
     async (status, retryable) => {
       const response = new Response("synthetic provider detail", { status });
       assert(response.body);
@@ -1218,13 +1180,13 @@ describe("provider error retry boundary", () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
 
       await expect(
-        evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+        evaluateInterview("test-zerorouter-key", pulpTherapyTopic, [
           { question: "One?", answer: "First." },
         ]),
       ).rejects.toMatchObject({ status, retryable });
 
       expect(log).toHaveBeenCalledWith(
-        expect.objectContaining({ event: "gemini_http_error", operation: "evaluation", status }),
+        expect.objectContaining({ event: "provider_http_error", operation: "evaluation", status }),
       );
       expect(JSON.stringify(log.mock.calls)).not.toContain("synthetic provider detail");
       expect(cancel).toHaveBeenCalledOnce();
@@ -1238,10 +1200,10 @@ describe("provider error retry boundary", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
 
     await expect(
-      evaluateInterview("test-gemini-key", pulpTherapyTopic, [
+      evaluateInterview("test-zerorouter-key", pulpTherapyTopic, [
         { question: "One?", answer: "First." },
       ]),
-    ).rejects.toThrow("Gemini response exceeded 1000000 bytes");
+    ).rejects.toThrow("Provider response exceeded 1000000 bytes");
     expect(cancel).toHaveBeenCalledOnce();
   });
 
@@ -1254,11 +1216,11 @@ describe("provider error retry boundary", () => {
       { retryable: false },
       new Error("synthetic"),
     ]) {
-      expect(shouldRetryGeminiError(rejection)).toBe(true);
+      expect(shouldRetryProviderError(rejection)).toBe(true);
     }
 
-    expect(shouldRetryGeminiError(new GeminiProviderError("synthetic", 400, false))).toBe(false);
-    expect(shouldRetryGeminiError(new GeminiProviderError("synthetic", 503, true))).toBe(true);
+    expect(shouldRetryProviderError(new ProviderHttpError("synthetic", 400, false))).toBe(false);
+    expect(shouldRetryProviderError(new ProviderHttpError("synthetic", 503, true))).toBe(true);
   });
 });
 
@@ -1266,16 +1228,33 @@ type ReportWrite = { key: string; value: string };
 
 type ReportWriteWithOptions = ReportWrite & { options: R2PutOptions };
 
-function parseGeminiRequest(body: RequestInit["body"]) {
-  const parts = z.object({ parts: z.array(z.object({ text: z.string() })) });
+function completion(content: string): Response {
+  return Response.json({ choices: [{ message: { role: "assistant", content } }] });
+}
 
-  return z
+function parseProviderRequest(body: RequestInit["body"]) {
+  const request = z
     .object({
-      generationConfig: z.looseObject({
-        responseJsonSchema: z.object({ properties: z.object({ exchanges: z.json().optional() }) }),
+      model: z.string(),
+      max_tokens: z.number(),
+      messages: z.tuple([
+        z.object({ role: z.literal("system"), content: z.string() }),
+        z.object({ role: z.literal("user"), content: z.string() }),
+      ]),
+      response_format: z.object({
+        type: z.literal("json_schema"),
+        json_schema: z.object({
+          schema: z.object({ properties: z.object({ exchanges: z.json().optional() }) }),
+        }),
       }),
-      systemInstruction: parts,
-      contents: z.array(parts),
     })
     .parse(JSON.parse(z.string().parse(body)));
+
+  return {
+    model: request.model,
+    maxTokens: request.max_tokens,
+    system: request.messages[0].content,
+    user: request.messages[1].content,
+    properties: request.response_format.json_schema.schema.properties,
+  };
 }

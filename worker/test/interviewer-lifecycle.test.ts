@@ -317,7 +317,7 @@ describe("PediatricInterviewer lifecycle ownership", () => {
       }),
     );
     expect(openingSpeechMocks.synthesize).toHaveBeenCalledWith(
-      "test-gemini-key",
+      "test-zerorouter-key",
       "Here is your case. A four-year-old child presents with pain and escalating dental anxiety during an urgent visit.",
     );
     expect(openingSpeechMocks.synthesize).toHaveBeenCalledOnce();
@@ -348,7 +348,7 @@ describe("PediatricInterviewer lifecycle ownership", () => {
 
     expect(first).toBe(second);
     expect(openingSpeechMocks.synthesize).toHaveBeenCalledOnce();
-    expect(openingSpeechMocks.synthesize).toHaveBeenCalledWith("test-gemini-key", caseText);
+    expect(openingSpeechMocks.synthesize).toHaveBeenCalledWith("test-zerorouter-key", caseText);
   });
 
   it("uses bounded TTS when the first question has a transcript but no Live audio", async () => {
@@ -377,7 +377,7 @@ describe("PediatricInterviewer lifecycle ownership", () => {
 
     expect(askGemini).not.toHaveBeenCalled();
     expect(openingSpeechMocks.synthesize).toHaveBeenCalledWith(
-      "test-gemini-key",
+      "test-zerorouter-key",
       "What is your initial assessment?",
     );
     expect(sent).toContain("binary");

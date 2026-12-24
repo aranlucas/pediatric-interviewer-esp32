@@ -26,7 +26,7 @@ export function testInterviewer(
   const host: InterviewHost = {
     getState: () => state,
     env: {
-      GEMINI_API_KEY: "test-gemini-key",
+      ZEROROUTER_API_KEY: "test-zerorouter-key",
       INTERVIEW_REPORTS: { put: vi.fn().mockResolvedValue(null) },
     },
     getName: () => "synthetic-protocol-test",

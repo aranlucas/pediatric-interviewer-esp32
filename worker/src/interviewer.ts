@@ -8,6 +8,7 @@ import {
 import { generateOpeningCase } from "./opening-case";
 import { synthesizeOpeningSpeech } from "./opening-speech";
 import { synthesizeCloudflareSpeech } from "./cloudflare-speech";
+import { createLiveToken } from "./zerorouter";
 import { addInterviewCheatsheet, finalizeInterviewReport } from "./interview-finalization";
 
 export {
@@ -38,8 +39,18 @@ export class PediatricInterviewer extends Agent<Env & InterviewerEnv, PediatricI
         retry: (operation, options) => this.retry(operation, options),
       },
       {
-        connect: (options) =>
-          new GoogleGenAI({ apiKey: this.env.GEMINI_API_KEY }).live.connect(options),
+        connect: async (options) => {
+          const { token, model } = await createLiveToken(
+            this.env.ZEROROUTER_API_KEY,
+            options.model,
+          );
+
+          // Tokens work only with v1beta, despite the SDK's warning about v1alpha.
+          return new GoogleGenAI({
+            apiKey: token,
+            httpOptions: { apiVersion: "v1beta" },
+          }).live.connect({ ...options, model });
+        },
         generateOpeningCase,
         synthesizeOpeningSpeech,
         synthesizeCloudflareSpeech,

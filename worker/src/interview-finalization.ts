@@ -7,7 +7,7 @@ import {
   EVALUATION_MODEL,
   evaluateInterview,
   buildInterviewCheatsheet,
-  shouldRetryGeminiError,
+  shouldRetryProviderError,
   storeInterviewCheatsheet,
   storeInterviewReport,
   type InterviewCheatsheet,
@@ -37,7 +37,7 @@ export type InterviewRetryOptions = {
   maxAttempts: number;
   baseDelayMs: number;
   maxDelayMs: number;
-  shouldRetry?: typeof shouldRetryGeminiError;
+  shouldRetry?: typeof shouldRetryProviderError;
 };
 
 export type InterviewRetry = <T>(
@@ -92,7 +92,7 @@ export async function finalizeInterviewReport(
       maxAttempts: 3,
       baseDelayMs: 300,
       maxDelayMs: 3_000,
-      shouldRetry: (error) => shouldRetryGeminiError(error),
+      shouldRetry: (error) => shouldRetryProviderError(error),
     },
   );
 
@@ -149,7 +149,7 @@ export async function addInterviewCheatsheet(
     maxAttempts: 2,
     baseDelayMs: 300,
     maxDelayMs: 2_000,
-    shouldRetry: (error) => shouldRetryGeminiError(error),
+    shouldRetry: (error) => shouldRetryProviderError(error),
   });
 
   const complete: StoredInterviewReport = { ...report, cheatsheet };

@@ -20,9 +20,9 @@ export default defineConfig({
     env: {
       AUTH_SERVICE: bindings.worker({ worker: "angry-cat-oral-boards" }),
       DEVICE_TOKEN: bindings.secret(),
-      GEMINI_API_KEY: bindings.secret(),
       WEB_TOKEN_SECRET: bindings.secret(),
       WEB_ORIGINS: bindings.secret(),
+      ZEROROUTER_API_KEY: bindings.secret(),
       INTERVIEW_REPORTS: bindings.r2({
         name: "pediatric-oral-boards-reports",
       }),

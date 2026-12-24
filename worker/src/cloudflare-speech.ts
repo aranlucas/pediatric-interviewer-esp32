@@ -1,87 +1,10 @@
-import { type OpeningSpeech } from "./opening-speech";
+import { readPcmResponse, type OpeningSpeech } from "./opening-speech";
 
 export const CLOUDFLARE_TTS_MODEL = "@cf/deepgram/aura-2-en" as const;
 
 export const CLOUDFLARE_TTS_SAMPLE_RATE = 24_000;
 
 const MAX_TTS_TEXT_CHARACTERS = 4_000;
-
-const MAX_TTS_PCM_BYTES = 2_400_000;
-
-async function readBoundedAudio(response: Response): Promise<Uint8Array> {
-  if (!response.ok) {
-    response.body?.cancel().catch(() => undefined);
-    throw new Error(`Cloudflare TTS failed with HTTP ${response.status}.`);
-  }
-
-  const declaredLength = Number(response.headers.get("Content-Length"));
-
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_TTS_PCM_BYTES) {
-    response.body?.cancel().catch(() => undefined);
-    throw new Error("Cloudflare TTS returned oversized audio.");
-  }
-
-  if (!response.body) {
-    throw new Error("Cloudflare TTS returned no audio body.");
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-
-  try {
-    while (true) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- stream reads must retain backpressure and enforce the byte limit before reading again
-      const result = await reader.read();
-
-      if (result.done) {
-        break;
-      }
-
-      const value: unknown = result.value;
-
-      if (!(value instanceof Uint8Array)) {
-        throw new TypeError("Response stream returned a non-binary chunk.");
-      }
-
-      received += value.byteLength;
-
-      if (received > MAX_TTS_PCM_BYTES) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- cancel the oversized stream before rejecting and releasing its reader
-        await reader.cancel("audio response too large").catch(() => undefined);
-        throw new Error("Cloudflare TTS returned oversized audio.");
-      }
-
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  if (received < 2 || received % 2 !== 0) {
-    throw new Error("Cloudflare TTS returned invalid PCM16 audio.");
-  }
-
-  const pcm = new Uint8Array(received);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    pcm.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  // `container: none` must be raw PCM. Reject a provider regression to WAV or
-  // another container instead of sending file headers to the audio device.
-  if (
-    pcm.byteLength >= 12 &&
-    String.fromCodePoint(...pcm.subarray(0, 4)) === "RIFF" &&
-    String.fromCodePoint(...pcm.subarray(8, 12)) === "WAVE"
-  ) {
-    throw new Error("Cloudflare TTS unexpectedly returned a WAV container.");
-  }
-
-  return pcm;
-}
 
 /** Generates raw PCM through the Worker binding without exposing credentials. */
 export interface SpeechBinding {
@@ -125,7 +48,7 @@ export async function synthesizeCloudflareSpeech(
   );
 
   return {
-    pcm: await readBoundedAudio(response),
+    pcm: await readPcmResponse(response, "Cloudflare"),
     sampleRate: CLOUDFLARE_TTS_SAMPLE_RATE,
   };
 }
