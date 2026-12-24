@@ -204,7 +204,7 @@ textarea:focus-visible {
   border-right: 1px solid #6674bd50;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: hidden auto;
 }
 
 .brand-lockup {
@@ -261,7 +261,8 @@ textarea:focus-visible {
 }
 
 .topic-list {
-  min-height: 0;
+  /* Two topics stay in reach on a short window; the rail scrolls instead. */
+  min-height: 122px;
   flex: 1 1 auto;
   display: grid;
   align-content: start;
@@ -521,6 +522,22 @@ textarea:focus-visible {
   color: #d4c5ff;
   font-weight: 800;
   text-underline-offset: 2px;
+}
+.sign-out-button {
+  width: 100%;
+  margin-top: 9px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #8294b7;
+  border-radius: 11px;
+  color: #dce5f4;
+  background: #172a4b;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.sign-out-button:hover {
+  background: #223a64;
 }
 .reports-hub-link {
   margin-top: 9px;

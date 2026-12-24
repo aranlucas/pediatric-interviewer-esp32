@@ -273,6 +273,36 @@ describe("interview experience lifecycle", () => {
     expect(audio.setListening).not.toHaveBeenCalledWith(false);
   });
 
+  it("drops the recovery notice once the recovered review is complete", async () => {
+    await renderConnectedApp();
+
+    const answered = {
+      ...interviewing,
+      phase: "evaluating" as const,
+      exchanges: [{ question: "How would you begin?", answer: "I would greet the child." }],
+    };
+
+    act(() => agentOptions().onStateUpdate?.(answered, "server"));
+    act(() => agentOptions().onClose?.(new CloseEvent("close")));
+    act(() => agentOptions().onOpen?.(new Event("open")));
+    fireEvent.click(screen.getByRole("button", { name: "Interview" }));
+    expect(screen.getByText(/Recovering your saved interview review/u)).toBeTruthy();
+
+    act(() =>
+      agentOptions().onStateUpdate?.(
+        {
+          ...answered,
+          phase: "complete",
+          reportId: "12345678-1234-4234-8234-123456789abc",
+        },
+        "server",
+      ),
+    );
+
+    expect(screen.queryByText(/Recovering your saved interview review/u)).toBeNull();
+    expect(screen.getByText("Your review is ready and published in Reports.")).toBeTruthy();
+  });
+
   it("offers Done speaking only once the candidate has started answering", async () => {
     await renderConnectedApp();
     act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
