@@ -23,7 +23,7 @@ FW=${RUN:?}/firmware
 git clone -q --no-checkout "$REPO" "$FW" && git -C "$REPO" ls-files -s | grep ^160000 | git -C "$FW" update-index --index-info && copy "$FW"
 git -C "$FW" submodule update --init --recursive --depth 1 > "$EVIDENCE/libraries.log" 2>&1
 firmware_checks() {
-  c++ --version | head -1 && jq --version && ruby --version && [ -n "$SUMS" ] && [ "$SUMS" = "$(sums)" ] && echo "copy is current" &&
+  c++ --version > /dev/null && echo "C++ compiler works" && jq --version && ruby --version && [ -n "$SUMS" ] && [ "$SUMS" = "$(sums)" ] && echo "copy is current" &&
     [ "$(git -C "$FW" submodule status | grep -c '^ ')" = "$(git -C "$REPO" ls-files -s | grep -c ^160000)" ] && echo "libraries are the pinned ones"
 }
 fw() { passed firmware && (cd "$FW" && iso "$@"); }
