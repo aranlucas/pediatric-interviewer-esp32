@@ -87,12 +87,32 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          fetch-depth: 2
           persist-credentials: false
+      - name: Check whether the firmware changed
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # HEAD^1 is the base for a PR's merge commit and the previous main commit for a push.
+          # Anything else (manual runs, pushes of several commits) always runs the job.
+          relevant=true
+          if [ "$EVENT" = pull_request ] || { [ "$EVENT" = push ] && [ "$(git rev-parse HEAD^1)" = "$BEFORE" ]; }; then
+            if git diff --quiet HEAD^1 HEAD -- firmware simulator tools Makefile .gitmodules .github/workflows/ci.yml; then relevant=false; fi
+          fi
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
+      - name: Fetch firmware libraries
+        if: ${{ steps.scope.outputs.relevant == 'true' }}
+        run: git submodule update --init --recursive --depth 1
       - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2.1.0
+        if: ${{ steps.scope.outputs.relevant == 'true' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.scope.outputs.relevant == 'true' }}
         with:
           path: ~/.arduino15
           key: arduino-${{ runner.os }}-${{ hashFiles('firmware/*/sketch.yaml') }}
       - run: make setup
+        if: ${{ steps.scope.outputs.relevant == 'true' }}
       - run: make verify-firmware
+        if: ${{ steps.scope.outputs.relevant == 'true' }}
