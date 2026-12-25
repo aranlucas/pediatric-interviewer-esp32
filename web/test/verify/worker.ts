@@ -1,5 +1,6 @@
 // The real web Worker plus a stand-in for shared auth, so sign-in works locally with made-up users.
-// vite.config.ts points the app at it, and the app's requests still leave through the runtime's fetch.
+// vite.config.ts points the app at it. Requests to any other machine are refused.
+import { tryOutside } from "../../../shared/test/guard-worker";
 import { env } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import server from "vinext/server/fetch-handler";
@@ -105,6 +106,10 @@ export default {
 
     if (url.pathname === "/verify/requests") {
       return Response.json(requests);
+    }
+
+    if (url.pathname === "/verify/outside") {
+      return tryOutside();
     }
 
     return url.pathname.startsWith(prefix)

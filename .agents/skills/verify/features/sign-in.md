@@ -27,7 +27,7 @@ pw screenshot --filename=signed-in.png > /dev/null
 Check what the web app asked shared Auth for. The list must include `/oauth2/token`, `/jwks` and `/oauth2/userinfo`:
 
 ```sh
-curl -s $WEB/verify/requests | jq -c unique
+call $WEB/verify/requests | jq -c unique
 ```
 
 Reports are for operators only. `alice` is not one, so the page must say `Access denied`:
@@ -53,7 +53,7 @@ A profile that answers with a redirect must not sign anyone in. It ends on `erro
 
 ```sh
 signin mallory; session -b $VERIFY_STATE/mallory.jar $WEB/api/session
-curl -s $WEB/verify/requests | grep -c /moved
+call $WEB/verify/requests | jq 'map(select(. == "/moved")) | length'
 ```
 
 Ask for rooms. Expect 401 signed out, 200 with a `web-…` room, 403 from another origin, 400 for a bad room name, and 401 for a room this person does not own:
@@ -70,7 +70,7 @@ session -b $A "$WEB/api/session?room=web-0123456789abcdef0123456789abcdef"
 Sign-in cannot produce an old session, so make one. Expect 200 for the control, 403 for a person who was removed from the allow list, and 401 for an expired session:
 
 ```sh
-mint() { (cd web && node --input-type=module -e '
+mint() { passed && (cd "$COPY/web" && iso node --input-type=module -e '
 import { createHmac } from "node:crypto";
 import { symmetricEncodeJWT } from "better-auth/crypto";
 const [sub, hours] = process.argv.slice(1), secret = "verify-only-session-secret-32-characters";
@@ -81,7 +81,7 @@ const data = await symmetricEncodeJWT({ session, user, updatedAt: Date.now(), ve
 const signature = createHmac("sha256", secret).update(session.token).digest("base64");
 console.log(`better-auth.session_token=${encodeURIComponent(session.token + "." + signature)}; better-auth.session_data=${data}`);
 ' "$@"); }
-for who in "alice 24" "removed 24" "alice -1"; do session -o /dev/null -b "$(mint ${=who})" $WEB/api/session; done
+for who in alice:24 removed:24 alice:-1; do session -o /dev/null -b "$(mint ${who%:*} ${who#*:})" $WEB/api/session; done
 ```
 
 ## Gotchas
@@ -89,5 +89,5 @@ for who in "alice 24" "removed 24" "alice -1"; do session -o /dev/null -b "$(min
 - Node accepts fetch options that the Workers runtime rejects. A green `web/test/auth.test.ts` does not prove sign-in; this journey does.
 - `mint` writes the two cookies that `web/lib/auth.ts` reads. If the control is not 200, the cookie format changed: fix `mint` before you trust the other two.
 - The dev server refuses another origin itself (`Forbidden`). The app's own check is behind it; `make ci-e2e` proves that one on the built Worker.
-- `web/test/verify/vite.config.ts` rewrites shared Auth's address in `web/lib/auth.ts`, and stops the server if it cannot. Do not work around that error: the app would call the real service.
+- `web/test/verify/vite.config.ts` swaps shared Auth's address in every module it serves, and does not start when no source file has it. Do not work around that error: update the address there.
 - Editing `web/test/verify/worker.ts` during a run makes new signing keys. Launch again.

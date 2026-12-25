@@ -9,11 +9,14 @@
 
 ## Baseline preconditions
 
-Launch and Doctor from [SKILL.md](../SKILL.md) passed in this shell. `firmware.md` needs only `$RUN` and `$EVIDENCE`. Then define:
+Launch and Doctor from [SKILL.md](../SKILL.md) passed in this shell. `firmware.md` needs only `passed` from here, no server, and has its own check. Then define these helpers. All of them refuse to run until Doctor has passed:
 
 ```sh
-npm install --silent --no-audit --no-fund --prefix $RUN/pw @playwright/cli@0.1.27
-pw() { (cd $EVIDENCE && $RUN/pw/node_modules/.bin/playwright-cli -s=angry-cat-$PORTLESS_PORT "$@"); }
+# passed [what]: stops a step when Doctor has not passed
+passed() { [ "$(cat "${RUN:-/nowhere}/passed" 2> /dev/null)" = "${1:-web}" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
+pw() { passed && browser "$@"; }
+call() { passed && curl -s "$@"; }
+socket() { passed && handshake "$@"; }
 page() { pw --raw run-code "async page => { $1 }"; }
 tap() { page "await page.getByRole('button', { name: '$1' }).click()"; }
 # enter <user>: sign in through the page, from a clean browser
@@ -23,16 +26,18 @@ enter() {
 }
 # signin <user>: the same flow with curl; prints where it ends
 signin() {
+  passed || return 1
   J=$VERIFY_STATE/$1.jar
   U=$(curl -s -b $J -c $J $WEB/api/auth/sign-in/social -H "Origin: $WEB" -H 'Content-Type: application/json' -d '{"provider":"sidequest","callbackURL":"/","errorCallbackURL":"/?denied=1"}' | jq -r .url)
   curl -s -o /dev/null -L -b $J -c $J -w '%{url_effective}\n' "$U&user=$1"
 }
 # session <curl options>: ask for an interview room
-session() { curl -s -w ' %{http_code}\n' -X POST -H "Origin: ${ORIGIN:-$WEB}" "$@"; }
-pw open $WEB/ > /dev/null; pw resize 1440 1000 > /dev/null
+session() { call -w ' %{http_code}\n' -X POST -H "Origin: ${ORIGIN:-$WEB}" "$@"; }
+pw open $WEB/ > /dev/null && pw resize 1440 1000 > /dev/null; echo "browser $?"
+for p in $(pgrep -f "${RUN:?}/cli"); do track $p; done
 ```
 
-`alice` may practice, `stranger` may not, and `mallory`'s profile answers with a redirect.
+Expect `browser 0`. `alice` may practice, `stranger` may not, and `mallory`'s profile answers with a redirect.
 
 ## Proof rules
 

@@ -19,7 +19,7 @@ Sign in, choose topics on the left, and choose **Start 6-question interview**. T
 Preconditions: the [baseline](README.md#baseline-preconditions). The scripted examiner plays one interview, so each block starts a new one. It drops the connection after the answer.
 
 ```sh
-fresh() { kill $EXAMINER_PID; wait $EXAMINER_PID 2> /dev/null; start_examiner; }
+fresh() { passed || return 1; kill $EXAMINER_PID; wait $EXAMINER_PID 2> /dev/null; start_examiner; }
 # status: the label and detail the person reads
 state() { page "return (await page.locator('.voice-state').innerText()).replace(/\n+/g, ' | ')"; }
 begin() { tap 'Start 6-question interview'; page "await page.getByRole('heading', { name: 'How would you introduce the visit?' }).waitFor(); await page.locator('.voice-state[data-status=listening]').waitFor()"; }
@@ -33,7 +33,7 @@ enter alice
 page "const start = page.locator('.start-interview-button'), count = page.getByRole('combobox', { name: 'Questions' }), topic = page.getByRole('button', { name: 'Prevention' }); await count.selectOption('3'); await topic.click(); const combo = await start.innerText(); await topic.click(); await count.selectOption('6'); return [combo, await start.innerText()]"
 ```
 
-Answer a question and lose the connection. The console must show 0 errors. The review must quote your answer, so the server kept it. The status must be `Complete | Your review is ready and published in Reports.`:
+Answer a question and lose the connection. The console must show 0 errors. If the web server could not download the fonts, it shows exactly 2, both for a stylesheet on `fonts.googleapis.com`. The review must quote your answer, so the server kept it. The status must be `Complete | Your review is ready and published in Reports.`:
 
 ```sh
 fresh; pw reload > /dev/null; begin; state
