@@ -16,7 +16,7 @@ Both Workers refuse every call to another machine (`shared/test/loopback-only.ts
 The run builds a copy of your working tree, without ignored files such as `.dev.vars`, and uses a temporary home folder. Each run has its own proxy, names, ports and Worker registry, so two runs can share a machine or a checkout. After an edit, clean up and launch again. For firmware only, run the first block and go to [firmware.md](features/firmware.md).
 
 ```sh
-REPO=$PWD EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)} CHECKED= SUMS= WEB_PID= API_PID= EXAMINER_PID=
+REPO=$PWD EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)} SUMS= WEB_PID= API_PID= EXAMINER_PID=
 RUN=$(mktemp -d) && RUN=$(cd "${RUN:?}" && pwd -P) COPY=$RUN/app   # the real path: arduino-cli fails behind a symlink
 [ -d "$HOME/Library/Caches" ] && BROWSERS=$HOME/Library/Caches/ms-playwright || BROWSERS=$HOME/.cache/ms-playwright
 private() { export HOME="${RUN:?}/home" PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$BROWSERS}"; unset PNPM_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OPERATOR_SUBS; }
@@ -73,7 +73,7 @@ web_checks() {
     [ "$(curl -s -m 20 -X POST -H "Origin: $WEB" $WEB/api/session)" = '{"error":"sign_in_required"}' ] && echo "sign-in is configured" &&
     [ "$(handshake -H 'X-Device-Token: verify-device-token' $API/agents/pediatric-interviewer/esp32)" = 101 ] && echo "interviewer has the fake device token"
 }
-doctor() { CHECKED=; "${1:-web}_checks" > "$EVIDENCE/doctor.txt" 2>&1 && CHECKED=${1:-web}; cat "$EVIDENCE/doctor.txt"; [ -n "$CHECKED" ] || { echo "STOP: Doctor failed after the last line above"; return 1; }; }
+doctor() { rm -f "${RUN:-/nowhere}/passed"; "${1:-web}_checks" > "$EVIDENCE/doctor.txt" 2>&1 && echo "${1:-web}" > "$RUN/passed"; cat "$EVIDENCE/doctor.txt"; [ -f "${RUN:-/nowhere}/passed" ] || { echo "STOP: Doctor failed after the last line above"; return 1; }; }
 doctor; echo "doctor $?"; git log -1 --format='source: %h' && git status --short
 ```
 
@@ -92,7 +92,7 @@ Everything goes to `$EVIDENCE`, outside the repository: server logs, screenshots
 ```sh
 cleanup() {
   [ -f "${RUN:-/nowhere}/procs" ] || { echo "nothing to clean up: Launch did not run"; return 1; }
-  [ -d "$RUN/portless" ] && { browser close; portless proxy stop; }; CHECKED=
+  [ -d "$RUN/portless" ] && { browser close; portless proxy stop; }; rm -f "$RUN/passed"
   alive | xargs kill 2> /dev/null; for i in {1..20}; do [ -z "$(alive)" ] && break; sleep 0.5; done
   alive | xargs kill -9 2> /dev/null; sleep 0.2; [ -z "$(alive)" ] && echo "all processes stopped" || { echo "FAIL: still running: $(alive)"; return 1; }
   rm -rf "${RUN:?}"; ls "$EVIDENCE" && echo "evidence kept: $EVIDENCE"; git status --short

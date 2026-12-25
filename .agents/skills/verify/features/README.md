@@ -13,7 +13,7 @@ Launch and Doctor from [SKILL.md](../SKILL.md) passed in this shell. `firmware.m
 
 ```sh
 # passed [what]: stops a step when Doctor has not passed
-passed() { [ "$CHECKED" = "${1:-web}" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
+passed() { [ "$(cat "${RUN:-/nowhere}/passed" 2> /dev/null)" = "${1:-web}" ] || { echo "STOP: Doctor has not passed" >&2; return 1; }; }
 pw() { passed && browser "$@"; }
 call() { passed && curl -s "$@"; }
 socket() { passed && handshake "$@"; }
