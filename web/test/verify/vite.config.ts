@@ -1,44 +1,72 @@
 // Runs the web app locally with throwaway storage. worker.ts stands in for shared auth.
 // Portless picks the port and sets PORTLESS_URL, the public origin.
+import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig, type Plugin } from "vite";
 import vinext from "vinext";
 import { z } from "zod";
+import { loopbackOnly } from "../../../shared/test/loopback-only";
 
 const { PORTLESS_URL: origin, VERIFY_STATE: state } = z
   .object({ PORTLESS_URL: z.url(), VERIFY_STATE: z.string().min(1) })
   .parse(process.env);
 
-const appAuth = fileURLToPath(new URL("../../lib/auth.ts", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
 
-/** Swaps shared auth's address in the served code, so no request can reach the real one. */
+// vinext downloads the app's fonts from these hosts while it serves the first page.
+loopbackOnly("fonts.googleapis.com", "fonts.gstatic.com");
+
+function withStandIn(code: string, file: string) {
+  const replaced = code.replaceAll(
+    "https://auth.aranlucas.workers.dev/api/auth",
+    `${origin}/verify/shared-auth`,
+  );
+
+  if (replaced.includes("auth.aranlucas.workers.dev")) {
+    throw new Error(`${file} names shared auth in another way. Update this config.`);
+  }
+
+  return replaced;
+}
+
+/** Swaps shared auth's address in every served module, wherever the app keeps it. */
 const standInForSharedAuth: Plugin = {
   name: "verify:shared-auth",
   enforce: "pre",
+  // Runs before the server listens, so a swap that finds nothing stops the launch.
+  configResolved() {
+    const sources = globSync("**/*.{ts,tsx,js,jsx,mjs}", {
+      cwd: root,
+      exclude: ["**/node_modules/**", "**/.*/**", "test/**", "*.config.*"],
+    });
+
+    const swapped = sources.filter((file) => {
+      const code = readFileSync(join(root, file), "utf8");
+
+      return withStandIn(code, file) !== code;
+    });
+
+    if (swapped.length === 0) {
+      throw new Error(
+        "No source file names shared auth, so nothing was swapped. Update this config.",
+      );
+    }
+
+    console.log(`verify: shared auth is swapped in ${swapped.join(", ")}`);
+  },
   transform(code, id) {
-    if (id.split("?")[0] !== appAuth) {
-      return undefined;
-    }
+    const replaced = withStandIn(code, id);
 
-    const replaced = code.replaceAll(
-      "https://auth.aranlucas.workers.dev/api/auth",
-      `${origin}/verify/shared-auth`,
-    );
-
-    if (replaced === code || replaced.includes("auth.aranlucas.workers.dev")) {
-      throw new Error("lib/auth.ts names shared auth in another way. Update this config.");
-    }
-
-    return { code: replaced, map: null };
+    return replaced === code ? undefined : { code: replaced, map: null };
   },
 };
 
 const text = (value: string) => ({ type: "text" as const, value });
 
 export default defineConfig({
-  root: fileURLToPath(new URL("../../", import.meta.url)),
+  root,
   // Vite allows one dev server per cache folder.
   cacheDir: join(state, "vite-web"),
   // Vite would find this one during the first sign-in and restart the Worker under it.

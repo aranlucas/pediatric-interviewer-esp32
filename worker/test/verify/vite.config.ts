@@ -27,6 +27,7 @@ export default defineConfig({
         ...loaded,
         worker: {
           ...loaded.worker,
+          entrypoint: join(import.meta.dirname, "worker.ts"),
           env: {
             ...loaded.worker.env,
             DEVICE_TOKEN: text("verify-device-token"),
