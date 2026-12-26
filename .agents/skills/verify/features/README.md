@@ -34,7 +34,6 @@ signin() {
 # session <curl options>: ask for an interview room
 session() { call -w ' %{http_code}\n' -X POST -H "Origin: ${ORIGIN:-$WEB}" "$@"; }
 pw open $WEB/ > /dev/null && pw resize 1440 1000 > /dev/null; echo "browser $?"
-for p in $(pgrep -f "${RUN:?}/cli"); do track $p; done
 ```
 
 Expect `browser 0`. `alice` may practice, `stranger` may not, and `mallory`'s profile answers with a redirect.

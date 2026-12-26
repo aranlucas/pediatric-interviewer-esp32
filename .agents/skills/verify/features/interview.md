@@ -19,7 +19,7 @@ Sign in, choose topics on the left, and choose **Start 6-question interview**. T
 Preconditions: the [baseline](README.md#baseline-preconditions). The scripted examiner plays one interview, so each block starts a new one. It drops the connection after the answer.
 
 ```sh
-fresh() { passed || return 1; kill $EXAMINER_PID; wait $EXAMINER_PID 2> /dev/null; start_examiner; }
+fresh() { passed || return 1; stop_child "$EXAMINER_PID" || return 1; wait "$EXAMINER_PID" 2> /dev/null; start_examiner; }
 # status: the label and detail the person reads
 state() { page "return (await page.locator('.voice-state').innerText()).replace(/\n+/g, ' | ')"; }
 begin() { tap 'Start 6-question interview'; page "await page.getByRole('heading', { name: 'How would you introduce the visit?' }).waitFor(); await page.locator('.voice-state[data-status=listening]').waitFor()"; }
