@@ -6,9 +6,9 @@ import { WebSocket } from "ws";
 
 import { webSocketBuffer } from "../../tools/simulation-protocol.mjs";
 
-const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "https://angry-cat-oral-boards.aranlucas.workers.dev";
+const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "https://boards-api.lucasarango.space";
 
-const AGENT_HOST = process.env.AGENT_HOST ?? "esp32-angry-cat.aranlucas.workers.dev";
+const AGENT_HOST = process.env.AGENT_HOST ?? "esp32.lucasarango.space";
 
 const EXPECTED_TOKEN_TTL_MS = 2 * 60 * 60 * 1_000;
 

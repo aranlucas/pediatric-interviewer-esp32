@@ -19,8 +19,24 @@ export const metadata: Metadata = {
   description: "Voice-first pediatric dentistry oral-board practice.",
   applicationName: "Angry Cat Oral Boards",
   referrer: "strict-origin-when-cross-origin",
+  metadataBase: new URL("https://boards-api.lucasarango.space/"),
+  openGraph: {
+    type: "website",
+    title: "Angry Cat Oral Boards",
+    description: "Rehearse a synthetic case aloud and review the interview.",
+    images: [
+      {
+        url: "/cover.jpg",
+        width: 1440,
+        height: 613,
+        alt: "The orange Angry Cat examiner with a microphone, a model tooth and a set of study cards.",
+      },
+    ],
+  },
+  twitter: { card: "summary_large_image" },
   icons: {
     icon: "/icon.svg",
+    apple: "/apple-touch-icon.png",
   },
 };
 

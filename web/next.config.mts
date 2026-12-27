@@ -1,7 +1,6 @@
 import type { NextConfig } from "next";
 
-const configuredAgentHost =
-  process.env.NEXT_PUBLIC_AGENT_HOST ?? "esp32-angry-cat.aranlucas.workers.dev";
+const configuredAgentHost = process.env.NEXT_PUBLIC_AGENT_HOST ?? "esp32.lucasarango.space";
 
 const configuredAgentAuthority = configuredAgentHost
   .trim()

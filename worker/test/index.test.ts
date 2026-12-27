@@ -167,7 +167,7 @@ describe("Pediatric oral-board interviewer", () => {
     ).resolves.toBe(`Here is your case. ${vignette}`);
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://zerorouter.fly.dev/v1/chat/completions");
+    expect(url).toBe("https://router.lucasarango.space/v1/chat/completions");
     expect(init?.headers).not.toHaveProperty("x-zerorouter-omit-trace");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
@@ -553,7 +553,7 @@ describe("Pediatric oral-board interviewer", () => {
     expect(evaluation.exchanges[0]).toMatchObject(transcript[0]);
     const [requestUrl, requestInit] = fetchMock.mock.calls[0];
     expect(requestUrl instanceof Request ? requestUrl.url : requestUrl.toString()).toBe(
-      "https://zerorouter.fly.dev/v1/chat/completions",
+      "https://router.lucasarango.space/v1/chat/completions",
     );
     expect(requestInit?.headers).toMatchObject({
       Authorization: "Bearer test-zerorouter-key",
@@ -1079,7 +1079,7 @@ describe("opening speech fallback", () => {
     ).resolves.toEqual({ pcm, sampleRate: 24_000 });
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://zerorouter.fly.dev/v1/audio/speech");
+    expect(url).toBe("https://router.lucasarango.space/v1/audio/speech");
     expect(init?.headers).not.toHaveProperty("x-zerorouter-omit-trace");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(z.string().parse(init?.body))).toEqual({
@@ -1111,7 +1111,7 @@ describe("Gemini Live token", () => {
     );
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://zerorouter.fly.dev/v1/live/tokens");
+    expect(url).toBe("https://router.lucasarango.space/v1/live/tokens");
     expect(init?.headers).toMatchObject({ Authorization: "Bearer test-zerorouter-key" });
     expect(JSON.parse(z.string().parse(init?.body))).toEqual({ model: GEMINI_LIVE_MODEL });
   });

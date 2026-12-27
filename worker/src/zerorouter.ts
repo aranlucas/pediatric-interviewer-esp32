@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { workerLog } from "./log";
 
-const ZEROROUTER_BASE_URL = "https://zerorouter.fly.dev/v1";
+const ZEROROUTER_BASE_URL = "https://router.lucasarango.space/v1";
 
 // A provider request must never keep a Durable Object pinned indefinitely.
 // The structured responses are deliberately small; rejecting an unexpectedly
