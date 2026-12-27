@@ -1,5 +1,7 @@
 # Angry Cat web client
 
+[Practice with Angry Cat](https://boards-api.lucasarango.space/) · [Voice service](https://esp32.lucasarango.space/health)
+
 The browser interviewer runs on Cloudflare Workers through [Vinext](https://vinext.dev/) and Vite.
 Use synthetic cases only.
 
@@ -15,15 +17,20 @@ Run `pnpm test` and `pnpm check` from `web/`.
 
 ## Shared sign-in
 
-On [the operator page](https://auth.aranlucas.workers.dev/account/operator), create
-a confidential web client per environment: authorization code with PKCE,
-`client_secret_basic`, scopes `openid profile email`, no post-logout URI. The callback is
-`https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest`
-and the same path on `boards-api.lucasarango.space` (`angry-cat-oral-boards-dev` for development). Loopback development uses mocked sign-in only;
-for real sign-in use the development host with isolated Workers and R2. An Auth operator
+On [the operator page](https://auth.lucasarango.space/account/operator), create
+a confidential web client per environment with the authorization code grant, PKCE,
+`client_secret_basic`, scopes `openid profile email` and no post-logout URI.
+Register both production callbacks so the browser returns to its starting host.
+
+- `https://boards-api.lucasarango.space/api/auth/callback/sidequest`
+- `https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest`
+
+Register the same path on the development Worker for development.
+Loopback development uses mocked sign-in only. For real sign-in, use the development host with isolated Workers and R2. An Auth operator
 creates accounts with `pnpm run create-user <email> "<name>"` in sidequest-labs/auth.
 
-- `BETTER_AUTH_URL`: the callback origin.
+- Leave `BETTER_AUTH_URL` at the original Worker URL in production. The web app also recognizes the registered custom domain when a session starts there.
+- `NEXT_PUBLIC_AGENT_HOST` defaults to `esp32.lucasarango.space` and must match the host allowed by the web app’s connection policy.
 - Secrets: `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET`, `BETTER_AUTH_SECRET`
   (random, 32+ bytes), `WEB_TOKEN_SECRET`, and `INTERVIEWER_SUBS`, the comma-separated
   shared Auth user IDs (`sub`) allowed to practice. Never reuse production secrets locally.

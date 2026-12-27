@@ -50,7 +50,7 @@ const EMPTY_STATE: InterviewState = {
   reportId: "",
 };
 
-const AGENT_HOST = (process.env.NEXT_PUBLIC_AGENT_HOST ?? "esp32-angry-cat.aranlucas.workers.dev")
+const AGENT_HOST = (process.env.NEXT_PUBLIC_AGENT_HOST ?? "esp32.lucasarango.space")
   .replace(/^wss?:\/\//u, "")
   .replace(/^https?:\/\//u, "")
   .replace(/\/+$/u, "");

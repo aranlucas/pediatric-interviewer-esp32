@@ -5,13 +5,11 @@
 ![ESP32](https://img.shields.io/badge/ESP32-S3-E7352C?logo=espressif&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Worker-F38020?logo=cloudflare&logoColor=white)
 
-![Angry Cat, the pediatric dentistry examiner mascot](web/public/angry-cat-examiner.png)
+[Open the browser interviewer](https://boards-api.lucasarango.space/) · [Check the voice service](https://esp32.lucasarango.space/health) · [Set up sign-in](web/README.md#shared-sign-in)
 
-**Pediatric-dentistry oral-boards practice with a grumpy cat.**
+Practice pediatric dentistry oral boards with a grumpy examiner. A session has six questions on the Waveshare ESP32-S3-Touch-LCD-3.5B or 3–10 in the browser. Both clients use the same Cloudflare Worker and give you a review after the interview.
 
-[Sign in with Sidequest](web/README.md#shared-sign-in) to practice in the browser or on a Waveshare ESP32-S3-Touch-LCD-3.5B. Both clients
-use the Cloudflare interviewer Worker and receive a review after the interview.
-The device uses six questions; the browser supports 3–10.
+![The orange Angry Cat examiner with a microphone, a model tooth and a set of study cards.](web/public/cover.jpg)
 
 This is study and practice software, not diagnosis, treatment advice or a
 validated assessment. Use synthetic cases without patient or guardian
