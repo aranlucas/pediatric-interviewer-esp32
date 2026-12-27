@@ -13,7 +13,7 @@ A `worker/.dev.vars` file replaces all of these, so delete an old one.
 - `DEVICE_TOKEN` authenticates devices, for WebSocket upgrades only. Never give it to operators.
 - `ZEROROUTER_API_KEY` is an app key (`sk-cp-`) from [ZeroRouter](https://zerorouter.fly.dev).
 - `WEB_TOKEN_SECRET` must match the web service and be at least 32 characters.
-- `WEB_ORIGINS` is a comma-separated list of exact browser origins.
+- `WEB_ORIGINS` is a comma-separated list of exact browser origins. Allowing the production Boards Worker also permits its HTTPS alias `boards-api.lucasarango.space`.
 
 Never expose these through `NEXT_PUBLIC_*` variables. Run `pnpm dev`, `pnpm test` and
 `pnpm check` from `worker/`.
