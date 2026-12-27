@@ -7,6 +7,9 @@ const providerId = "sidequest";
 const scopes = ["openid", "profile", "email"];
 const issuer = "https://auth.aranlucas.workers.dev/api/auth";
 
+const production = "https://angry-cat-oral-boards.aranlucas.workers.dev";
+const alias = "https://boards-api.lucasarango.space";
+
 const SESSION_TTL_SECONDS = 86_400;
 
 type Config = {
@@ -38,7 +41,7 @@ export function subjects(env: Config) {
   );
 }
 
-export function createAuth(env: Config, withProvider: boolean) {
+export function createAuth(env: Config, withProvider: boolean, request?: Request) {
   const allowed = subjects(env);
 
   if (
@@ -53,7 +56,10 @@ export function createAuth(env: Config, withProvider: boolean) {
 
   // Session reads and local logout need no network access to the issuer.
   const auth = betterAuth({
-    baseURL: env.BETTER_AUTH_URL,
+    baseURL:
+      env.BETTER_AUTH_URL === production && request && new URL(request.url).origin === alias
+        ? alias
+        : env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     // Without a database, the encrypted session cookie is the only session record.
     // Provider tokens are used once at sign-in, so they are not kept in a cookie.

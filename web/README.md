@@ -19,7 +19,7 @@ On [the operator page](https://auth.aranlucas.workers.dev/account/operator), cre
 a confidential web client per environment: authorization code with PKCE,
 `client_secret_basic`, scopes `openid profile email`, no post-logout URI. The callback is
 `https://angry-cat-oral-boards.aranlucas.workers.dev/api/auth/callback/sidequest`
-(`angry-cat-oral-boards-dev` for development). Loopback development uses mocked sign-in only;
+and the same path on `boards-api.lucasarango.space` (`angry-cat-oral-boards-dev` for development). Loopback development uses mocked sign-in only;
 for real sign-in use the development host with isolated Workers and R2. An Auth operator
 creates accounts with `pnpm run create-user <email> "<name>"` in sidequest-labs/auth.
 

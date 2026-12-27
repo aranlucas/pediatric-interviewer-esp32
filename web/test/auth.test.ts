@@ -16,7 +16,6 @@ it.each([origin, "https://angry-cat-oral-boards-dev.aranlucas.workers.dev"])(
 );
 
 const issuer = "https://auth.aranlucas.workers.dev/api/auth";
-const callback = origin + "/api/auth/callback/sidequest";
 
 const config = {
   WEB_TOKEN_SECRET: crypto.randomUUID(),
@@ -39,7 +38,8 @@ function cookies(response: Response) {
 
 // Drive the actual code exchange so a missing signature/claim check cannot
 // be hidden by a mocked session or a pre-populated account row.
-async function login(fault = "", abandonFirst = false) {
+async function login(fault = "", abandonFirst = false, base = origin) {
+  const callback = base + "/api/auth/callback/sidequest";
   const alg = fault === "RS384" || fault === "ES256" ? fault : "RS256";
   const keys = await generateKeyPair(alg);
   let nonce = "";
@@ -121,9 +121,9 @@ async function login(fault = "", abandonFirst = false) {
   });
 
   const start = await POST(
-    new Request(origin + "/api/auth/sign-in/social", {
+    new Request(base + "/api/auth/sign-in/social", {
       method: "POST",
-      headers: { Origin: origin, "content-type": "application/json" },
+      headers: { Origin: base, "content-type": "application/json" },
       body: JSON.stringify({ provider: "sidequest", callbackURL: "/", disableRedirect: true }),
     }),
   );
@@ -178,6 +178,11 @@ it.each([
   "sub",
 ])("cannot sign in with %s", async (fault) => {
   expect(await login(fault)).not.toContain("session_token");
+});
+
+it("exchanges the code on the custom host that started sign-in", async () => {
+  const cookie = await login("", false, "https://boards-api.lucasarango.space");
+  expect(await authorize(config, new Headers({ cookie }))).toBe("operator");
 });
 
 it("checks current membership even for active sessions", async () => {

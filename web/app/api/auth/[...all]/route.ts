@@ -26,7 +26,7 @@ async function handle(request: Request) {
       }
     }
 
-    return await createAuth(env, !logout).handler(request);
+    return await createAuth(env, !logout, request).handler(request);
   } catch {
     return denied(503);
   }
