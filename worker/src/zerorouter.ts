@@ -89,7 +89,9 @@ type SpeechRequest = { model: string; input: string; voice: string; response_for
 
 type LiveTokenRequest = { model: string };
 
-type ZeroRouterRequest = ChatCompletionRequest | SpeechRequest | LiveTokenRequest;
+type LiveOffer = { model: string; sdp: string; instructions: string };
+
+type ZeroRouterRequest = ChatCompletionRequest | SpeechRequest | LiveTokenRequest | LiveOffer;
 
 /** Posts to ZeroRouter and returns only successful responses. Error bodies are never read or logged. */
 export async function zeroRouterPost(
@@ -101,6 +103,7 @@ export async function zeroRouterPost(
 ): Promise<Response> {
   const response = await fetch(`${ZEROROUTER_BASE_URL}${path}`, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -188,4 +191,40 @@ export async function createLiveToken(apiKey: string, model: string) {
   );
 
   return liveTokenSchema.parse(JSON.parse(await readBoundedResponse(response)));
+}
+
+// Match the ESP32 SDK's LIVE_MAX_SDP_BYTES. Keep SDP opaque, including CRLF
+// and the DTLS fingerprint that authenticates the remote peer.
+const audioSdp = z
+  .string()
+  .max(8192)
+  .regex(/^v=0\r?\n/u)
+  .regex(/^m=audio /mu)
+  .refine((value) => !value.includes("\0") && new TextEncoder().encode(value).length <= 8192);
+
+export const liveOfferSchema = z.object({
+  transport: z.object({ type: z.literal("webrtc"), sdp: audioSdp }),
+});
+
+const liveAnswerSchema = z.object({ type: z.literal("answer"), sdp: audioSdp });
+
+/** The gateway owns the OpenAI credential. Only the SDP goes back to the board. */
+export async function exchangeLiveOffer(
+  apiKey: string,
+  sdp: string,
+  instructions = "Run an ungraded pediatric dentistry oral-board practice session. Use a fictional case and ask one question at a time. Do not request patient identifiers or claim to save a report.",
+) {
+  const response = await zeroRouterPost(
+    apiKey,
+    "/live/sessions",
+    {
+      model: "gpt-live-latest",
+      sdp,
+      instructions,
+    },
+    "GPT-Live WebRTC",
+    20_000,
+  );
+
+  return liveAnswerSchema.parse(JSON.parse(await readBoundedResponse(response)));
 }

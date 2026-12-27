@@ -1,0 +1,106 @@
+diff --git a/components/live/live.c b/components/live/live.c
+index 1d37f79..f0ef672 100644
+--- a/components/live/live.c
++++ b/components/live/live.c
+@@ -359,6 +359,23 @@ static live_result_t parse_answer(live_session_t *s, int status,
+   live_result_t result = parse(json, length, &root);
+   if (result != LIVE_OK)
+     return result;
++  // ZeroRouter returns just {type:"answer",sdp}. As with Instant Connect,
++  // bind the ID on session.started over the authenticated data channel.
++  const char *type = string_field(root, "type");
++  if (!ticket && type && !strcmp(type, "answer") &&
++      cJSON_GetArraySize(root) == 2) {
++    const char *answer = string_field(root, "sdp");
++    if (!text_fits(answer, LIVE_MAX_SDP_BYTES))
++      result = LIVE_INVALID_JSON;
++    else if (strlen(answer) + 1 > capacity)
++      result = LIVE_BUFFER_TOO_SMALL;
++    else {
++      strcpy(sdp_out, answer);
++      s->state = LIVE_WAITING;
++    }
++    cJSON_Delete(root);
++    return result;
++  }
+   const char *id = string_field(ticket ? root : field(root, "session"), "id");
+   const cJSON *expiry = field(root, "expires_at");
+   const cJSON *transport = field(root, "transport");
+diff --git a/components/live_esp32/include/live_esp32.h b/components/live_esp32/include/live_esp32.h
+index 8f22ca0..5b70f26 100644
+--- a/components/live_esp32/include/live_esp32.h
++++ b/components/live_esp32/include/live_esp32.h
+@@ -89,6 +89,9 @@ typedef struct {
+   esp_err_t (*exchange_sdp)(void *context, bool prepare, const char *offer,
+                             char *answer, size_t capacity, size_t *length,
+                             int *http_status);
++  /* Optional ordered captions. Borrowed delta, NULL at teardown.
++   * Runs on the controller task. Never perform network I/O here. */
++  void (*transcript_delta)(void *context, bool candidate, const char *delta);
+ } live_esp32_config_t;
+ typedef enum {
+   LIVE_STARTUP_CONTROL,
+diff --git a/components/live_esp32/live_esp32.cpp b/components/live_esp32/live_esp32.cpp
+index 458e87e..3711b70 100644
+--- a/components/live_esp32/live_esp32.cpp
++++ b/components/live_esp32/live_esp32.cpp
+@@ -609,7 +609,9 @@ void event(void *, const char *type, const char *json, size_t length) {
+       portEXIT_CRITICAL(&status_lock);
+       if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
+         inference_status();
+-      ESP_LOGI(TAG, "%s: %s", type, delta->valuestring);
++      if (config.transcript_delta)
++        config.transcript_delta(config.context, speaker == LIVE_SPEAKER_USER,
++                                delta->valuestring);
+     }
+     cJSON_Delete(root);
+   } else {
+@@ -1561,6 +1563,8 @@ cleanup:
+       retry_instant_at = esp_timer_get_time() + 60000000;
+       message("Live did not start - press again to retry");
+     }
++    if (config.transcript_delta && !preparing)
++      config.transcript_delta(config.context, false, nullptr);
+     bool finalized = live_session_finalized(session);
+     ESP_LOGI(TAG, "session finished id=%s finalized=%d",
+              live_session_id(session), finalized);
+diff --git a/tests/test_live.c b/tests/test_live.c
+index 4fe4c26..e7eecce 100644
+--- a/tests/test_live.c
++++ b/tests/test_live.c
+@@ -624,11 +624,35 @@ cleanup:
+   return failed;
+ }
+ 
++static int test_zerorouter_answer(void) {
++  fixture_t f = {0};
++  int failed = 0;
++  const char json[] = "{\"type\":\"answer\",\"sdp\":\"v=0\\r\\nm=audio 9\\r\\n\"}";
++  CHECK(create(&f) == LIVE_OK);
++  CHECK(live_session_offer(f.session, offer_sdp, buffer, sizeof(buffer)) ==
++        LIVE_OK);
++  CHECK(live_session_answer(f.session, 201, json, strlen(json), sdp_buffer,
++                            1) == LIVE_BUFFER_TOO_SMALL);
++  CHECK(live_session_answer(f.session, 201, json, strlen(json), sdp_buffer,
++                            sizeof(sdp_buffer)) == LIVE_OK);
++  CHECK(!strcmp(sdp_buffer, "v=0\r\nm=audio 9\r\n"));
++  CHECK(!*live_session_id(f.session));
++  CHECK(receive(&f, started) == LIVE_OK);
++  CHECK(!strcmp(live_session_id(f.session), "opaque-42"));
++  CHECK(receive(&f, "{\"type\":\"session.started\",\"session\":{\"id\":\"other\"}}") ==
++        LIVE_INVALID_JSON);
++  CHECK(receive(&f, closed) == LIVE_OK);
++cleanup:
++  live_session_destroy(f.session);
++  return failed;
++}
++
+ int live_run_tests(bool verbose) {
+   const struct {
+     const char *name;
+     int (*run)(void);
+   } tests[] = {
++      {"ZeroRouter answer", test_zerorouter_answer},
+       {"instant connect", test_instant_connect},
+       {"configuration and offer", test_configuration_and_offer},
+       {"invalid configuration", test_invalid_configuration},

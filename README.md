@@ -32,6 +32,23 @@ make monitor
 
 Without hardware, use the [Wokwi simulator](simulator/wokwi/README.md).
 
+For scored or ungraded GPT-Live practice with an ESP-IDF app, see the
+[OpenAI ESP32 SDK adapter](firmware/openai-live/README.md). The Arduino
+interviewer continues to use the Worker’s scored Gemini Live sessions.
+
+### Speaker buffering
+
+The firmware adapts the [OpenAI Live ESP32 playback strategy](https://github.com/openai/openai-live-esp32/blob/main/docs/core.md#esp-idf-adapter)
+to the Worker’s 24 kHz mono PCM16 stream. It starts playback when two 100 ms
+frames have accumulated, 200 ms have elapsed since the speaker task saw the
+first samples, or the Worker signals listening, whichever comes first.
+After an underrun it builds a fresh reserve. The 64 KiB queue still absorbs
+larger bursts.
+
+Use `make monitor` to compare the logged buffering time with the session’s
+underrun count and maximum frame gap. Buffering time excludes network and
+model latency before the first samples arrive.
+
 ## Web and Worker development
 
 Run `pnpm install --frozen-lockfile` at the repository root using the Node and

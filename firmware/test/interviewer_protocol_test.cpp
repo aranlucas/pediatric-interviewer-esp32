@@ -1,4 +1,6 @@
+#include "../openai-live/scored_turns.h"
 #include "interviewer_protocol.h"
+#include "playback_reserve.h"
 #include <cassert>
 #include <cstring>
 
@@ -8,6 +10,26 @@ static void reportIds() {
   assert(!validReportId("12345678-abcd-4321-9876-abcdef01234"));
   assert(!validReportId("12345678_abcd-4321-9876-abcdef012345"));
   assert(!validReportId("12345678-abcd-4321-9876-abcdef01234g"));
+}
+
+static void playbackReserve() {
+  PlaybackReserve reserve;
+  // 24 kHz mono PCM16: two full Worker frames can play immediately.
+  assert(!reserve.ready(4800, false, 0));
+  assert(!reserve.ready(9598, false, 90));
+  assert(reserve.ready(9600, false, 100));
+
+  // After starvation, a partial frame gets its own deadline. More bytes
+  // must not extend it, even when the millisecond counter wraps.
+  assert(!reserve.ready(960, false, UINT32_MAX - 99));
+  assert(!reserve.ready(1920, false, 99));
+  assert(reserve.ready(1920, false, 100));
+
+  // An ordered end of speech releases even a short tail, never empty PCM.
+  assert(!reserve.ready(0, true, 200));
+  assert(!reserve.ready(480, false, 201));
+  assert(reserve.ready(480, true, 202));
+  assert(!reserve.ready(4800, false, 500));
 }
 
 static void speechFrames() {
@@ -68,8 +90,52 @@ static void reviewMessages() {
   assert(parse(review, report).kind == MessageKind::Ignore);
 }
 
+static void scoredCaptions() {
+  ScoredTurns turns;
+  turns.append(true, "Hello");
+  turns.append(false, "Question ");
+  turns.append(false, "one?");
+  turns.append(true, "My ");
+  turns.append(true, "answer.");
+  const auto first = turns.pending();
+  JsonDocument doc;
+  assert(!deserializeJson(doc, first));
+  assert(doc["sequence"] == 1 && doc["answer"] == "" &&
+         doc["examiner"] == "Question one?");
+  assert(!turns.acknowledge(2) && turns.pending() == first);
+  assert(turns.acknowledge(1));
+  turns.append(false, "Interview ");
+  turns.append(false, "complete.");
+  assert(!deserializeJson(doc, turns.pending()));
+  assert(doc["sequence"] == 2 && doc["answer"] == "My answer." &&
+         doc["finish"] == true);
+  turns.append(false, nullptr);
+  assert(turns.acknowledge(2) && turns.pending().empty());
+
+  ScoredTurns extra;
+  extra.append(false, "Question six?");
+  extra.append(true, "Last answer");
+  extra.append(false, "Another question?");
+  extra.append(true, "Extra speech");
+  extra.append(false, nullptr);
+  assert(extra.acknowledge(1));
+  assert(extra.acknowledge(2, true));
+  assert(extra.pending().empty());
+  assert(extra.reset());
+
+  ScoredTurns partial;
+  partial.append(false, "How?");
+  partial.append(true, "Before disconnect");
+  partial.append(false, nullptr);
+  assert(partial.acknowledge(1));
+  assert(!deserializeJson(doc, partial.pending()));
+  assert(doc["answer"] == "Before disconnect" && doc["finish"] == true);
+}
+
 int main() {
+  scoredCaptions();
   reportIds();
+  playbackReserve();
   speechFrames();
   serverMessages();
   reviewMessages();

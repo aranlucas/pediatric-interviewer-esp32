@@ -27,6 +27,7 @@ function r2Object(sessionId = WEB_ROOM): ReportObject {
 function testEnv(object: ReportObject | null = null): WorkerEnv {
   return {
     PEDIATRIC_INTERVIEWER: {
+      idFromName: () => ({ toString: () => "synthetic", equals: () => false }),
       idFromString: () => ({ toString: () => "synthetic", equals: () => false }),
       get: () => ({
         fetch: () => Promise.resolve(new Response("not configured", { status: 503 })),
@@ -82,7 +83,7 @@ describe("Worker edge contract", () => {
 
     const env = {
       ...testEnv(),
-      PEDIATRIC_INTERVIEWER: { idFromString, get },
+      PEDIATRIC_INTERVIEWER: { ...testEnv().PEDIATRIC_INTERVIEWER, idFromString, get },
     };
 
     const response = await worker.fetch(
@@ -319,4 +320,110 @@ it("closes every live relay on revocation and stops forwarding commands and comp
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("ESP32 GPT-Live signaling", () => {
+  const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
+
+  const body = JSON.stringify({
+    session: { model: "other", instructions: "device override" },
+    transport: { type: "webrtc", sdp },
+  });
+
+  function offer(payload = body, token = DEVICE_TOKEN) {
+    return new Request("https://worker.example/v1/live/sessions", {
+      method: "POST",
+      headers: { "X-Device-Token": token, "Content-Type": "application/json" },
+      body: payload,
+    });
+  }
+
+  it("routes scored offers and turns to one private room only after device authentication", async () => {
+    const env = testEnv();
+    const id = "a".repeat(32);
+    const incoming: Request[] = [];
+    const rooms: string[] = [];
+    env.PEDIATRIC_INTERVIEWER.idFromName = (name) => {
+      rooms.push(name);
+
+      return env.PEDIATRIC_INTERVIEWER.idFromString(name);
+    };
+
+    env.PEDIATRIC_INTERVIEWER.get = () => ({
+      fetch(request) {
+        incoming.push(request);
+
+        return Promise.resolve(Response.json({ ok: true }));
+      },
+    });
+
+    const send = (action: string, token: string, session: string) =>
+      worker.fetch(
+        new Request("https://worker.example/v1/live/" + action, {
+          method: "POST",
+          headers: {
+            "X-Device-Token": token,
+            "X-Interview-Id": session,
+            "X-Interview-Topic": "behavior_guidance",
+          },
+          body: "{}",
+        }),
+        env,
+      );
+
+    expect((await send("turns", "wrong", id)).status).toBe(401);
+    expect((await send("turns", DEVICE_TOKEN, "esp32")).status).toBe(400);
+    expect(incoming).toHaveLength(0);
+    await send("sessions", DEVICE_TOKEN, id);
+    const response = await send("turns", DEVICE_TOKEN, id);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(rooms).toEqual([`scored-${id}`, `scored-${id}`]);
+    expect(incoming.map((request) => new URL(request.url).pathname)).toEqual([
+      "/gpt-live/sessions",
+      "/gpt-live/turns",
+    ]);
+    expect(incoming[1].headers.has("X-Device-Token")).toBe(false);
+  });
+
+  it("exchanges the SDK offer with the gateway credential and returns only the exact answer", async () => {
+    const answer = sdp.replace("mid:0", "mid:1");
+
+    using upstream = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ type: "answer", sdp: answer, token: "private" }));
+
+    const response = await worker.fetch(offer(), { ...testEnv(), ZEROROUTER_API_KEY: "gateway" });
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({ type: "answer", sdp: answer });
+    const [url, init] = upstream.mock.calls[0];
+    expect(url).toBe("https://router.lucasarango.space/v1/live/sessions");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer gateway");
+    const sent: unknown = await new Request(url, init).json();
+    expect(sent).toMatchObject({ model: "gpt-live-latest", sdp });
+    expect(sent).not.toHaveProperty("instructions", "device override");
+  });
+
+  it("rejects invalid credentials, throttled calls and invalid or oversized offers before spending", async () => {
+    using upstream = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected call"));
+    const env = { ...testEnv(), ZEROROUTER_API_KEY: "gateway" };
+    expect((await worker.fetch(offer(body, "wrong"), env)).status).toBe(401);
+    expect((await worker.fetch(offer(body.replace("m=audio", "m=video")), env)).status).toBe(400);
+    expect((await worker.fetch(offer(" ".repeat(16_385)), env)).status).toBe(413);
+    env.CONNECTION_RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
+    expect((await worker.fetch(offer(), env)).status).toBe(429);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("does not pass an invalid gateway answer or its private fields to the device", async () => {
+    using upstream = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ type: "offer", sdp, token: "private" }));
+
+    const response = await worker.fetch(offer(), { ...testEnv(), ZEROROUTER_API_KEY: "gateway" });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "live_exchange_failed" });
+  });
 });

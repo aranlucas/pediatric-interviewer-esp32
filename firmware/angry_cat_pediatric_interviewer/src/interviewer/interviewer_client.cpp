@@ -1,4 +1,5 @@
 #include "interviewer_client.h"
+#include "playback_reserve.h"
 
 #include <ArduinoJson.h>
 #include <AudioTools/Concurrency/RTOS/BufferRTOS.h>
@@ -34,13 +35,8 @@ constexpr size_t kPcmChunkBytes = 960;
 constexpr uint32_t kPcmChunkDurationMs =
     kPcmChunkBytes * 1000 / (kAudioSampleRate * sizeof(int16_t));
 constexpr size_t kNetworkPcmFrameBytes = 4'800;
-// The Worker paces 4,800-byte frames at their 100 ms playback duration. This
-// ring remains far smaller than the former 1 MiB queue. Real Gemini output can
-// pause between generated speech segments, so playback starts with roughly one
-// second of audio and retains headroom for incoming network frames.
+// Keep headroom for bursts of model audio independently of startup latency.
 constexpr size_t kPlaybackBufferBytes = 64 * 1024;
-constexpr size_t kPlaybackPrebufferBytes = 48 * 1024;
-constexpr uint32_t kPlaybackPrebufferTimeoutMs = 2'000;
 constexpr size_t kPlaybackReceiveHighWaterBytes = 48 * 1024;
 constexpr size_t kPlaybackReceiveLowWaterBytes = 24 * 1024;
 constexpr size_t kPlaybackFadeSamples = 120;
@@ -55,7 +51,7 @@ constexpr uint32_t kAutomaticTurnSilenceMs = 5'000;
 constexpr uint8_t kDeviceQuestionCount = 6;
 constexpr char kDeviceDifficulty[] = "standard";
 
-static_assert(kPlaybackPrebufferBytes < kPlaybackBufferBytes);
+static_assert(PlaybackReserve::kBytes <= kPlaybackReceiveHighWaterBytes);
 static_assert(kPlaybackReceiveLowWaterBytes < kPlaybackReceiveHighWaterBytes);
 static_assert(kPlaybackReceiveHighWaterBytes + kNetworkPcmFrameBytes <
               kPlaybackBufferBytes);
@@ -131,7 +127,7 @@ struct PlaybackTaskContext {
   std::atomic_bool failed{false};
   std::atomic_bool started{false};
   std::atomic_bool ending{false};
-  std::atomic_uint32_t firstBufferedMs{0};
+  std::atomic_bool resetReserve{false};
   std::atomic_uint32_t underruns{0};
   std::atomic_size_t playedBytes{0};
 };
@@ -139,22 +135,24 @@ struct PlaybackTaskContext {
 void playbackTask(void *parameter) {
   auto &context = *static_cast<PlaybackTaskContext *>(parameter);
   uint8_t pcm[kPcmChunkBytes];
+  PlaybackReserve reserve;
   bool fadeIn = false;
   TickType_t nextPlaybackWake = xTaskGetTickCount();
 
   while (!context.stop.load()) {
+    if (context.resetReserve.exchange(false))
+      reserve = PlaybackReserve{};
     const size_t bufferedBytes = context.buffer->size();
-    const uint32_t firstBufferedMs = context.firstBufferedMs.load();
-    if (!context.started.load() && bufferedBytes > 0 &&
-        (bufferedBytes >= kPlaybackPrebufferBytes ||
-         (firstBufferedMs != 0 &&
-          millis() - firstBufferedMs >= kPlaybackPrebufferTimeoutMs))) {
+    const uint32_t now = millis();
+    if (!context.started.load() &&
+        reserve.ready(bufferedBytes, context.ending.load(), now)) {
       context.started.store(true);
       fadeIn = true;
       nextPlaybackWake = xTaskGetTickCount();
       Serial.printf("Interviewer audio: starting playback with %u buffered "
-                    "bytes\n",
-                    static_cast<unsigned>(bufferedBytes));
+                    "bytes after %lu ms\n",
+                    static_cast<unsigned>(bufferedBytes),
+                    static_cast<unsigned long>(reserve.elapsedMs(now)));
     }
 
     if (context.started.load() && bufferedBytes > 0) {
@@ -179,7 +177,6 @@ void playbackTask(void *parameter) {
       vTaskDelayUntil(&nextPlaybackWake, pdMS_TO_TICKS(kPcmChunkDurationMs));
       if (finalChunk) {
         context.started.store(false);
-        context.firstBufferedMs.store(0);
       }
       continue;
     }
@@ -187,7 +184,6 @@ void playbackTask(void *parameter) {
     if (context.started.load() && bufferedBytes == 0) {
       context.started.store(false);
       fadeIn = false;
-      context.firstBufferedMs.store(0);
       if (!context.ending.load()) {
         const uint32_t underruns = context.underruns.fetch_add(1) + 1;
         Serial.printf("Interviewer audio: jitter underrun %lu; rebuffering\n",
@@ -397,7 +393,6 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
       lastPlaybackFrameMs = frameReceivedMs;
       microphoneActive = false;
       microphoneStartPending = false;
-      const bool wasEmpty = playback.size() == 0;
       if (!playback.push(payload, length)) {
         failed = true;
         Serial.printf("Interviewer audio: protected queue rejected %u-byte "
@@ -410,8 +405,6 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
       } else {
         receivedPlaybackBytes += length;
         peakPlaybackBytes = max(peakPlaybackBytes, playback.size());
-        if (wasEmpty)
-          playbackContext.firstBufferedMs.store(millis());
         if (!receivedAudio) {
           receivedAudio = true;
           Serial.printf("Interviewer audio: buffering %lu Hz PCM frames (%u "
@@ -419,7 +412,7 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
                         static_cast<unsigned long>(kAudioSampleRate),
                         static_cast<unsigned>(length),
                         static_cast<unsigned>(kPlaybackBufferBytes),
-                        static_cast<unsigned>(kPlaybackPrebufferBytes));
+                        static_cast<unsigned>(PlaybackReserve::kBytes));
         }
       }
       return;
@@ -482,7 +475,7 @@ bool InterviewerClient::runSession(AngryCatAudio &audio, const char *topicId,
       playback.clear();
       playbackContext.started.store(false);
       playbackContext.ending.store(false);
-      playbackContext.firstBufferedMs.store(0);
+      playbackContext.resetReserve.store(true);
       microphoneActive = false;
       microphoneStartPending = false;
       Serial.println("Interviewer audio: cancelled buffered playback");
