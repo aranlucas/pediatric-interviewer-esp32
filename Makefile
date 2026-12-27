@@ -22,7 +22,6 @@ SIMULATOR_LIBRARY_INCLUDE_FLAGS = $(AUDIO_INCLUDE_FLAGS) -I$(SIMULATOR_WAVESHARE
 SIMULATOR_INTEGRATION_LIBRARY_INCLUDE_FLAGS = $(AUDIO_INCLUDE_FLAGS) -I$(SIMULATOR_INTEGRATION_WAVESHARE_TOUCH_INCLUDE)
 CLANG_FORMAT ?= $(shell command -v clang-format 2>/dev/null || xcrun --find clang-format 2>/dev/null)
 CLANG_TIDY ?=
-PYTHON ?= python3
 WOKWI_CLI ?= wokwi-cli
 WOKWI_DIR := simulator/wokwi
 SIMULATOR_STAGE_ROOT := build/wokwi-standard-sketch
@@ -88,7 +87,7 @@ setup:
 	$(ARDUINO_CLI) lib install "GFX Library for Arduino@1.6.9" "TCA9554@0.1.3" "ArduinoJson@7.4.3" "WiFiManager@2.0.17" "WebSockets@2.7.2"
 
 pet-assets:
-	$(PYTHON) tools/generate_codex_pet.py --atlas "$(PET_ATLAS)" --output-dir $(SKETCH_DIR)/src/generated
+	node tools/generate-codex-pet.mts --atlas "$(PET_ATLAS)" --output-dir $(SKETCH_DIR)/src/generated
 
 format:
 	@test -n "$(CLANG_FORMAT)" || { echo "clang-format was not found" >&2; exit 1; }
