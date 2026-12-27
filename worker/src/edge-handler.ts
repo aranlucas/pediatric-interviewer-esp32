@@ -1,6 +1,8 @@
 import { guardSocket, sessionActive, type SessionService } from "./socket-session";
 import { reportObjectKeys } from "./report-artifacts";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { exchangeLiveOffer, liveOfferSchema } from "./zerorouter";
 
 import { interviewerLobbyKind, isAllowedWebOrigin, verifyWebToken } from "./web-token";
 import { workerLog } from "./log";
@@ -8,11 +10,13 @@ import { workerLog } from "./log";
 export interface WorkerEnv {
   AUTH_SERVICE?: SessionService;
   DEVICE_TOKEN: string;
+  ZEROROUTER_API_KEY?: string;
   WEB_TOKEN_SECRET: string;
   WEB_ORIGINS: string;
   CONNECTION_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   INTERVIEW_REPORTS: { get(key: string): Promise<ReportObject | null> };
   PEDIATRIC_INTERVIEWER: {
+    idFromName(value: string): DurableObjectId;
     idFromString(value: string): DurableObjectId;
     get(id: DurableObjectId): { fetch(request: Request): Promise<Response> };
   };
@@ -205,6 +209,81 @@ export function createWorker<E extends WorkerEnv>(routeAgentRequest: AgentRouter
   app.get("/health", healthResponse);
 
   app.get("/interviewer/health", healthResponse);
+
+  app.use(
+    "/v1/live/*",
+    async (context, next) => {
+      const request = context.req.raw;
+
+      if (!(await allowConnectionAttempt(context.env, `ip:${clientIp(request)}`))) {
+        return errorResponse("rate_limited", 429, { "Retry-After": "60" });
+      }
+
+      if (!(await verifyDeviceToken(requestDeviceHeaderToken(request), context.env.DEVICE_TOKEN))) {
+        return unauthorizedResponse();
+      }
+
+      return next();
+    },
+    bodyLimit({ maxSize: 16_384, onError: () => errorResponse("offer_too_large", 413) }),
+  );
+  app.post("/v1/live/:action", async (context, next) => {
+    const action = context.req.param("action");
+    const id = context.req.header("X-Interview-Id");
+
+    if (action === "sessions" && id === undefined) {
+      return next();
+    }
+
+    if (!id || !/^[a-f0-9]{32}$/u.test(id) || !["sessions", "turns"].includes(action)) {
+      return errorResponse("invalid_live_session", 400);
+    }
+
+    // Keep scored rooms outside the public WebSocket lobby namespace.
+    const room = `scored-${id}`;
+    const namespace = context.env.PEDIATRIC_INTERVIEWER;
+    const stub = namespace.get(namespace.idFromName(room));
+
+    const response = await stub.fetch(
+      new Request(`https://internal/gpt-live/${action}`, {
+        method: "POST",
+        headers: {
+          "x-partykit-room": room,
+          "Content-Type": "application/json",
+          "X-Interview-Topic": context.req.header("X-Interview-Topic") ?? "behavior_guidance",
+        },
+        body: await context.req.text(),
+      }),
+    );
+
+    return new Response(response.body, {
+      status: response.status,
+      headers: { ...SECURITY_HEADERS, "Content-Type": "application/json" },
+    });
+  });
+
+  app.post("/v1/live/sessions", async (context) => {
+    const env = context.env;
+    const key = env.ZEROROUTER_API_KEY?.trim();
+
+    if (!key) {
+      return errorResponse("live_unavailable", 503);
+    }
+
+    const offer = liveOfferSchema.safeParse(await context.req.json().catch(() => null));
+
+    if (!offer.success) {
+      return errorResponse("invalid_live_offer", 400);
+    }
+
+    try {
+      const answer = await exchangeLiveOffer(key, offer.data.transport.sdp);
+
+      return Response.json(answer, { status: 201, headers: SECURITY_HEADERS });
+    } catch {
+      return errorResponse("live_exchange_failed", 502);
+    }
+  });
 
   app.get("/interviewer/reports/:artifact", async (context) => {
     const reportMatch = REPORT_ARTIFACT_PATTERN.exec(context.req.param("artifact"));

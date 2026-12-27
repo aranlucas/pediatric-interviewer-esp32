@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { dispositionForReply, scoredInstructions, scoredTurn } from "./gpt-live";
+import { exchangeLiveOffer, liveOfferSchema } from "./zerorouter";
 import type { Connection } from "agents";
 import {
   FunctionResponse,
@@ -193,6 +195,7 @@ export type PediatricInterviewerState = {
   phase: InterviewPhase;
   /** Stable identity for one interview, used to scope Live metadata. */
   interviewGeneration: string;
+  liveSequence?: number;
   topicId: PediatricTopicId;
   topicIds: PediatricTopicId[];
   questionCount: number;
@@ -1280,7 +1283,136 @@ export class InterviewerCore {
     }
   }
 
+  private async scoredSession(request: Request): Promise<Response> {
+    const offer = liveOfferSchema.safeParse(await request.json().catch(() => null));
+
+    const config = resolveInterviewConfiguration({
+      legacyTopicId: request.headers.get("X-Interview-Topic") ?? undefined,
+    });
+
+    if (!offer.success || !config) {
+      return Response.json({ error: "invalid_live_offer" }, { status: 400 });
+    }
+
+    if (this.connecting || this.state.phase !== "idle") {
+      return Response.json({ error: "session_in_use" }, { status: 409 });
+    }
+
+    this.connecting = true;
+
+    try {
+      const presentation = await this.services.generateOpeningCase(
+        this.env.ZEROROUTER_API_KEY,
+        buildInterviewTopic(config.topicIds),
+        config.difficulty,
+      );
+
+      const answer = await exchangeLiveOffer(
+        this.env.ZEROROUTER_API_KEY,
+        offer.data.transport.sdp,
+        scoredInstructions(config, presentation),
+      );
+
+      this.updateInterview(this.detachedConnection("gpt-live"), {
+        ...config,
+        topicId: config.topicIds[0],
+        interviewGeneration: crypto.randomUUID(),
+        phase: "interviewing",
+        openingStage: "complete",
+        casePresentation: presentation,
+        liveSequence: 0,
+      });
+
+      return Response.json(answer, { status: 201 });
+    } catch {
+      return Response.json({ error: "live_exchange_failed" }, { status: 502 });
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private async scoredTurnRequest(request: Request): Promise<Response> {
+    const parsed = scoredTurn.safeParse(await request.json().catch(() => null));
+
+    if (!parsed.success) {
+      return Response.json({ error: "invalid_turn" }, { status: 400 });
+    }
+
+    const { sequence, examiner, answer, finish } = parsed.data;
+    const previous = this.state.liveSequence;
+    const connection = this.detachedConnection("gpt-live");
+
+    if (previous === undefined || sequence > previous + 1 || sequence < previous) {
+      return Response.json({ error: "unexpected_sequence" }, { status: 409 });
+    }
+
+    if (sequence > previous && this.state.phase === "interviewing") {
+      if ((!previous && (answer || !examiner)) || (previous && !finish && (!answer || !examiner))) {
+        return Response.json({ error: "incomplete_turn" }, { status: 400 });
+      }
+
+      this.setState({ ...this.state, liveSequence: sequence });
+
+      if (!previous) {
+        this.beginExchange(examiner);
+        this.updateInterview(connection, {
+          currentQuestion: questionForDisplay(examiner),
+          pendingExchange: this.pendingExchangeState(),
+        });
+      } else if (answer) {
+        this.turnDisposition = dispositionForReply(examiner);
+        await this.recordExaminerTurn(connection, answer, examiner);
+      }
+
+      if (finish && this.state.phase === "interviewing") {
+        await this.endInterview(connection);
+      }
+    } else if (
+      this.state.phase === "evaluation_failed" ||
+      (this.state.phase === "evaluating" && !this.finalizationPromise)
+    ) {
+      await this.finishInterview(connection);
+    }
+
+    const { phase, evaluation, reportId, liveSequence } = this.state;
+
+    const progress = {
+      phase,
+      sequence: liveSequence,
+      answerCount: this.answerCount,
+      questionCount: this.plannedQuestionCount,
+    };
+
+    if (phase !== "complete" || !evaluation) {
+      return Response.json(progress);
+    }
+
+    return Response.json({
+      ...progress,
+      type: "interview_report",
+      reportId,
+      outcome: evaluation.outcome,
+      scoreSummary: evaluation.scoreSummary.map(({ skill, skillset, score }) => ({
+        skill,
+        skillset,
+        score,
+      })),
+    });
+  }
+
   async onRequest(request: Request): Promise<Response> {
+    if (request.method === "POST" && this.name.startsWith("scored-")) {
+      const path = new URL(request.url).pathname;
+
+      if (path === "/gpt-live/sessions") {
+        return this.scoredSession(request);
+      }
+
+      if (path === "/gpt-live/turns") {
+        return this.scoredTurnRequest(request);
+      }
+    }
+
     if (request.method !== "POST" || new URL(request.url).pathname !== "/recover-report") {
       return new Response("Not found", { status: 404 });
     }
@@ -3296,6 +3428,14 @@ export class InterviewerCore {
       return;
     }
 
+    await this.recordExaminerTurn(connection, answer, examinerSpeech);
+  }
+
+  private async recordExaminerTurn(
+    connection: InterviewConnection,
+    answer: string,
+    examinerSpeech: string,
+  ): Promise<void> {
     const redirection = redirectionKind(examinerSpeech);
 
     if (redirection) {
