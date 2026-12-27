@@ -76,6 +76,16 @@ describe("web origin and lobby boundaries", () => {
     expect(isAllowedWebOrigin("https://oral-boards.example/path", configured)).toBe(false);
   });
 
+  it("allows the exact Boards alias only alongside its configured production origin", () => {
+    const production = "https://angry-cat-oral-boards.aranlucas.workers.dev";
+    const alias = "https://boards-api.lucasarango.space";
+
+    expect(isAllowedWebOrigin(alias, production)).toBe(true);
+    expect(isAllowedWebOrigin(alias, "https://preview.example")).toBe(false);
+    expect(isAllowedWebOrigin(alias + ".example", production)).toBe(false);
+    expect(isAllowedWebOrigin("http://boards-api.lucasarango.space", production)).toBe(false);
+  });
+
   it("accepts only the device and 32-hex web room formats", () => {
     expect(interviewerLobbyKind("esp32")).toBe("device");
     expect(interviewerLobbyKind("esp32-deadbeef")).toBe("device");

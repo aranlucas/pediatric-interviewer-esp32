@@ -181,7 +181,12 @@ export function isAllowedWebOrigin(origin: string | null, configuredOrigins: str
   return configuredOrigins
     .split(",")
     .map(canonicalOrigin)
-    .some((configuredOrigin) => configuredOrigin === canonicalRequestOrigin);
+    .some(
+      (configuredOrigin) =>
+        configuredOrigin === canonicalRequestOrigin ||
+        (configuredOrigin === "https://angry-cat-oral-boards.aranlucas.workers.dev" &&
+          canonicalRequestOrigin === "https://boards-api.lucasarango.space"),
+    );
 }
 
 export function interviewerLobbyKind(name: string): InterviewerLobbyKind | null {
