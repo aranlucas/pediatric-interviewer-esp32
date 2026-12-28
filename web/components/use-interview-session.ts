@@ -101,6 +101,7 @@ export function useInterviewSession({
   const stateRef = useRef<InterviewState>(EMPTY_STATE);
   const hadConnectionRef = useRef(false);
   const recoveryPendingRef = useRef(false);
+  const submittedDraftRef = useRef<string | undefined>(undefined);
   const pendingEndRef = useRef(false);
   const startingRef = useRef(false);
   const startGenerationRef = useRef(0);
@@ -265,7 +266,23 @@ export function useInterviewSession({
               "The examiner connection is recovering. Your saved progress is safe.",
             ),
           );
-        } else if (message.type === "candidate_text_ack" && message.accepted === false) {
+        } else if (
+          message.type === "candidate_text_ack" &&
+          (message.accepted === true || message.accepted === false)
+        ) {
+          const submitted = submittedDraftRef.current;
+          submittedDraftRef.current = undefined;
+
+          if (submitted === undefined) {
+            return;
+          }
+
+          if (message.accepted) {
+            setTypedAnswer((draft) => (draft === submitted ? "" : draft));
+
+            return;
+          }
+
           const next = statusAfterRejectedTextAnswer(serverStatusRef.current, statusRef.current);
 
           updateStatus(next);
@@ -322,6 +339,8 @@ export function useInterviewSession({
       }
     },
     onClose: (event) => {
+      submittedDraftRef.current = undefined;
+
       if (connectionEnabled && (event.code === 4001 || openedWith.current === sessionToken)) {
         openedWith.current = null;
         onRefreshSession();
@@ -487,6 +506,8 @@ export function useInterviewSession({
     setWakeLockWarning("");
     setCaption(undefined);
     setReviewPage(0);
+    submittedDraftRef.current = undefined;
+    setTypedAnswer("");
     updateTextComposerOpen(false);
     setView("interview");
     updateStatus("thinking");
@@ -618,7 +639,8 @@ export function useInterviewSession({
         return;
       }
 
-      setTypedAnswer("");
+      // Socket delivery is uncertain until the Worker accepts this answer.
+      submittedDraftRef.current = typedAnswer;
       updateStatus("thinking");
       updateTextComposerOpen(true);
     },
