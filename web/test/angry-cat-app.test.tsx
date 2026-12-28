@@ -89,6 +89,16 @@ function receiveStatus(status: string) {
   );
 }
 
+function acknowledgeDraft(accepted: boolean) {
+  act(() =>
+    agentOptions().onMessage?.(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "candidate_text_ack", accepted }),
+      }),
+    ),
+  );
+}
+
 const currentTab = (name: string) =>
   screen.getByRole("button", { name }).getAttribute("aria-current");
 
@@ -249,6 +259,65 @@ describe("interview experience lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "End interview" }));
 
     expect(currentTab("Topics")).toBe("page");
+  });
+
+  async function submitDraft() {
+    await renderConnectedApp();
+    act(() => agentOptions().onStateUpdate?.(interviewing, "server"));
+    fireEvent.click(screen.getByRole("button", { name: "Interview" }));
+    receiveStatus("listening");
+    fireEvent.click(screen.getByRole("button", { name: "Type answer" }));
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Type your answer" });
+    fireEvent.change(draft, { target: { value: "My first answer." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(socket.send).toHaveBeenLastCalledWith(
+      JSON.stringify({ type: "candidate_text", text: "My first answer." }),
+    );
+
+    return draft;
+  }
+
+  it("keeps a rejected answer for retry and clears it once accepted", async () => {
+    const draft = await submitDraft();
+    acknowledgeDraft(false);
+    expect(draft.value).toBe("My first answer.");
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(socket.send).toHaveBeenCalledTimes(2);
+    acknowledgeDraft(true);
+    expect(draft.value).toBe("");
+  });
+
+  it("keeps edits made while the submitted answer awaits acceptance", async () => {
+    const draft = await submitDraft();
+    fireEvent.change(draft, { target: { value: "A newer draft." } });
+    acknowledgeDraft(true);
+    expect(draft.value).toBe("A newer draft.");
+  });
+
+  it("keeps an unconfirmed answer across reconnection without resending it", async () => {
+    const draft = await submitDraft();
+    act(() => agentOptions().onClose?.(new CloseEvent("close")));
+    act(() => agentOptions().onOpen?.(new Event("open")));
+    receiveStatus("listening");
+    acknowledgeDraft(true); // A late acknowledgement from the old socket.
+    expect(draft.value).toBe("My first answer.");
+    expect(socket.send).toHaveBeenCalledOnce();
+  });
+
+  it("starts the next interview with a blank draft", async () => {
+    await submitDraft();
+    acknowledgeDraft(false);
+    act(() => agentOptions().onStateUpdate?.(complete, "server"));
+    fireEvent.click(screen.getByRole("button", { name: "Topics" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start 6-question interview" }));
+      await Promise.resolve();
+    });
+    receiveStatus("listening");
+    fireEvent.click(screen.getByRole("button", { name: "Type answer" }));
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Type your answer" }).value,
+    ).toBe("");
   });
 
   it("pauses, but does not abandon, a spoken answer while reconnecting", async () => {
