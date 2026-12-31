@@ -13,31 +13,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { ReportLibraryList } from "@/components/report-library-list";
+import { formatReportCompletedAt, reportOutcomeLabel, reportScoreLabel } from "@/lib/report-search";
 import type { CompletedReport, ReportDocumentKind } from "@/lib/reports";
-
-function formatCompletedAt(value: string, timezone: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(value));
-}
-
-function scoreLabel(score: number | null): string {
-  if (score === null) {
-    return "—";
-  }
-
-  return `${Number.isInteger(score) ? score.toFixed(0) : score.toFixed(1)}/3`;
-}
-
-function outcomeLabel(outcome: string): string {
-  return outcome.replaceAll("_", " ");
-}
 
 type ReportsBrandProps = { detail?: boolean };
 
@@ -196,12 +173,12 @@ export function ReportLibraryDetail({
           <div>
             <h1>{report.topicLabel}</h1>
             <p>
-              {formatCompletedAt(report.generatedAt, timezone)} · {report.reportId}
+              {formatReportCompletedAt(report.generatedAt, timezone)} · {report.reportId}
             </p>
           </div>
           <div className="report-detail-grade">
-            <strong>{scoreLabel(report.averageScore)}</strong>
-            <span>{outcomeLabel(report.outcome)}</span>
+            <strong>{reportScoreLabel(report.averageScore)}</strong>
+            <span>{reportOutcomeLabel(report.outcome)}</span>
           </div>
         </div>
         <dl className="report-detail-meta">
