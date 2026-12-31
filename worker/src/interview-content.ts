@@ -5,7 +5,7 @@ export const ABPD_OCE_BLUEPRINT_URL =
 
 export type CognitiveLevel = "remember" | "understand_apply" | "analyze_evaluate";
 
-export type Competency = {
+type Competency = {
   skillset: string;
   cognitiveLevel: CognitiveLevel;
 };

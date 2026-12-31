@@ -32,7 +32,7 @@ const openingCaseJsonSchema = {
   required: ["vignette"],
 } as const;
 
-export function openingCaseRequest(
+function openingCaseRequest(
   topic: InterviewTopic,
   difficulty: InterviewDifficulty,
 ): StructuredRequest {

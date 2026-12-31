@@ -10,7 +10,7 @@
  * Durable Object, a WebSocket, or Gemini.
  */
 
-export interface CompletionSignal {
+interface CompletionSignal {
   generationComplete?: boolean;
   turnComplete?: boolean;
 }

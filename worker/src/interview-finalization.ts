@@ -33,7 +33,7 @@ export type InterviewFinalizationSnapshot = {
   casePresentation?: string;
 };
 
-export type InterviewRetryOptions = {
+type InterviewRetryOptions = {
   maxAttempts: number;
   baseDelayMs: number;
   maxDelayMs: number;
@@ -45,7 +45,7 @@ export type InterviewRetry = <T>(
   options: InterviewRetryOptions,
 ) => Promise<T>;
 
-export type FinalizedInterview = {
+type FinalizedInterview = {
   evaluation: InterviewEvaluation;
   report: StoredInterviewReport;
 };
