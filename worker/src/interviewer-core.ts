@@ -10,7 +10,7 @@ import {
   type Session,
 } from "@google/genai/web";
 
-import { PEDIATRIC_TOPICS, type PediatricTopicId } from "./interview-content";
+import type { PediatricTopicId } from "./interview-content";
 import {
   buildInterviewTopic,
   DEFAULT_INTERVIEW_DIFFICULTY,
@@ -24,7 +24,6 @@ import {
 import { openingPresentationForDisplay, questionForDisplay } from "./interview-display";
 import { parseInterviewerDeviceMessage, type DeviceStatus } from "./interviewer-protocol";
 import {
-  EVALUATION_MODEL,
   MAX_CASE_INFORMATION_PER_EXCHANGE,
   MAX_FOLLOW_UPS_PER_EXCHANGE,
   type CaseInformation,
@@ -50,13 +49,9 @@ import {
   MAX_INPUT_PCM_BYTES,
   PcmInputRateGuard,
 } from "./live-session-lifecycle";
-import {
-  OPENING_TTS_MODEL,
-  type OpeningSpeech,
-  type synthesizeOpeningSpeech,
-} from "./opening-speech";
-import { CLOUDFLARE_TTS_MODEL, type synthesizeCloudflareSpeech } from "./cloudflare-speech";
-import { OPENING_CASE_MODEL, type generateOpeningCase } from "./opening-case";
+import type { OpeningSpeech, synthesizeOpeningSpeech } from "./opening-speech";
+import type { synthesizeCloudflareSpeech } from "./cloudflare-speech";
+import type { generateOpeningCase } from "./opening-case";
 import {
   GEMINI_LIVE_MODEL,
   geminiFirstQuestionTurn,
@@ -70,8 +65,6 @@ import {
 } from "./gemini-live-protocol";
 import { decodeBase64, encodeBase64, PcmFramer, resamplePcm16 } from "./pcm-audio";
 import { workerLog, type WorkerLogLevel } from "./log";
-
-export { PEDIATRIC_TOPICS };
 
 export const DEVICE_SAMPLE_RATE = 24_000;
 
@@ -154,23 +147,18 @@ type DeferredTransportFailure = {
   reason: string;
 };
 
-const OPENING_SEQUENCE_STAGES: ReadonlySet<OpeningStage> = new Set([
+const OPENING_STAGES: readonly OpeningStage[] = [
   "warming_up",
   "presenting_case",
   "asking_first_question",
-]);
-
-const OPENING_STAGES: ReadonlySet<OpeningStage> = new Set([...OPENING_SEQUENCE_STAGES, "complete"]);
+  "complete",
+];
 
 type ReconnectRequest = {
   connection?: InterviewConnection;
   reason: string;
   interviewGeneration: string;
   epoch: number;
-};
-
-type ReconnectTask = ReconnectRequest & {
-  promise: Promise<void>;
 };
 
 export type InterviewerEnv = {
@@ -235,11 +223,11 @@ type SqlValue = string | number | boolean | null;
 
 type SqlRow = Record<string, SqlValue>;
 
-export type InterviewSql = (strings: TemplateStringsArray, ...values: SqlValue[]) => SqlRow[];
+type InterviewSql = (strings: TemplateStringsArray, ...values: SqlValue[]) => SqlRow[];
 
 export type LiveSession = Pick<Session, "sendRealtimeInput" | "sendToolResponse" | "close">;
 
-export type LiveMessage = Pick<
+type LiveMessage = Pick<
   LiveServerMessage,
   "goAway" | "serverContent" | "sessionResumptionUpdate" | "toolCall" | "toolCallCancellation"
 >;
@@ -301,7 +289,14 @@ export function initialInterviewState(): PediatricInterviewerState {
   };
 }
 
-/** Internal lifecycle engine. Platform ownership remains in the Durable Object adapter. */
+/** Where an interview returns when it stops without anything to review. */
+const IDLE_INTERVIEW = {
+  phase: "idle",
+  openingStage: "complete",
+  casePresentation: "",
+  currentQuestion: "",
+} as const satisfies Partial<PediatricInterviewerState>;
+
 /**
  * The examiner's two fixed redirections. An unfinished answer is part of the one
  * that follows it; unrelated speech is not an answer at all.
@@ -316,10 +311,18 @@ function redirectionKind(examinerSpeech: string): "unfinished" | "unrelated" | u
     : undefined;
 }
 
+function normalizeFollowUps(followUps: readonly InterviewFollowUp[]): InterviewFollowUp[] {
+  return followUps.slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE).map((followUp) => ({
+    question: normalizeTranscript(followUp.question),
+    answer: normalizeTranscript(followUp.answer),
+  }));
+}
+
 type ObservedTurn = { answer: string; disposition: TurnDisposition; examinerSpeech: string };
 
 type DeferredEnd = { connection: InterviewConnection; timer: ReturnType<typeof setTimeout> };
 
+/** Internal lifecycle engine. Platform ownership remains in the Durable Object adapter. */
 export class InterviewerCore {
   constructor(
     readonly host: InterviewHost,
@@ -365,12 +368,11 @@ export class InterviewerCore {
   disconnectedDeviceId?: string;
   clientGraceTimer?: ReturnType<typeof setTimeout>;
   releaseKeepAlive?: () => void;
-  reconnectTask?: ReconnectTask;
+  reconnectTask?: ReconnectRequest;
   /** The reconnect task currently inside an async provider connect attempt. */
-  reconnectConnectingTask?: ReconnectTask;
+  reconnectConnectingTask?: ReconnectRequest;
   pendingReconnect?: ReconnectRequest;
   reconnectEpoch = 0;
-  reconnectAttempts = 0;
   finalizationPromise?: Promise<void>;
   resumptionHandleUsable = true;
   inputTranscript = "";
@@ -445,7 +447,7 @@ export class InterviewerCore {
   durableOpeningStage(): OpeningStage {
     const persistedStage: string | undefined = this.state.openingStage;
 
-    const recognized = [...OPENING_STAGES].find((stage) => stage === persistedStage);
+    const recognized = OPENING_STAGES.find((stage) => stage === persistedStage);
 
     if (recognized) {
       return recognized;
@@ -499,12 +501,7 @@ export class InterviewerCore {
     const pending = this.state.pendingExchange;
     this.pendingQuestion = normalizeTranscript(pending?.question ?? "");
     this.pendingAnswer = normalizeTranscript(pending?.answer ?? "");
-    this.pendingFollowUps = (pending?.followUps ?? [])
-      .slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE)
-      .map((followUp) => ({
-        question: normalizeTranscript(followUp.question),
-        answer: normalizeTranscript(followUp.answer),
-      }));
+    this.pendingFollowUps = normalizeFollowUps(pending?.followUps ?? []);
     this.pendingCaseInformation = (pending?.caseInformation ?? []).map((item) => ({ ...item }));
     this.pendingPartialAnswer = normalizeTranscript(pending?.partialAnswer ?? "");
     this.activeQuestion =
@@ -580,6 +577,13 @@ export class InterviewerCore {
     return exchange;
   }
 
+  get hasRecoverableInterview(): boolean {
+    return (
+      this.hasSavedCandidateWork &&
+      ["interviewing", "evaluating", "evaluation_failed"].includes(this.state.phase)
+    );
+  }
+
   get hasSavedCandidateWork(): boolean {
     return this.answerCount > 0 || Boolean(this.pendingSavedExchange);
   }
@@ -598,15 +602,17 @@ export class InterviewerCore {
     return normalizeQuestionCount(this.state.questionCount, this.state.topicIds?.length || 1);
   }
 
+  get savedConfiguration(): InterviewConfiguration | null {
+    return resolveInterviewConfiguration({
+      topicIds: this.state.topicIds,
+      legacyTopicId: this.state.topicId,
+      questionCount: this.state.questionCount,
+      difficulty: this.state.difficulty,
+    });
+  }
+
   get selectedTopicIds(): PediatricTopicId[] {
-    return (
-      resolveInterviewConfiguration({
-        topicIds: this.state.topicIds,
-        legacyTopicId: this.state.topicId,
-        questionCount: this.state.questionCount,
-        difficulty: this.state.difficulty,
-      })?.topicIds ?? [this.state.topicId]
-    );
+    return this.savedConfiguration?.topicIds ?? [this.state.topicId];
   }
 
   get interviewDifficulty(): InterviewDifficulty {
@@ -619,7 +625,7 @@ export class InterviewerCore {
   }
 
   get openingSequenceInProgress(): boolean {
-    return OPENING_SEQUENCE_STAGES.has(this.openingStage);
+    return this.openingStage !== "complete";
   }
 
   /** Adds the durable progress needed to understand any lifecycle record. */
@@ -780,10 +786,7 @@ export class InterviewerCore {
   }
 
   claimConnection(connection: InterviewConnection): void {
-    if (this.clientGraceTimer) {
-      clearTimeout(this.clientGraceTimer);
-    }
-
+    clearTimeout(this.clientGraceTimer);
     this.clientGraceTimer = undefined;
     this.disconnectedDeviceId = undefined;
 
@@ -801,18 +804,12 @@ export class InterviewerCore {
   }
 
   clearProviderResponseTimer(): void {
-    if (this.providerResponseTimer) {
-      clearTimeout(this.providerResponseTimer);
-    }
-
+    clearTimeout(this.providerResponseTimer);
     this.providerResponseTimer = undefined;
   }
 
   clearCandidateTurnTimer(): void {
-    if (this.candidateTurnTimer) {
-      clearTimeout(this.candidateTurnTimer);
-    }
-
+    clearTimeout(this.candidateTurnTimer);
     this.candidateTurnTimer = undefined;
   }
 
@@ -1098,10 +1095,7 @@ export class InterviewerCore {
     this.scoreRecipient = undefined;
     this.disconnectedDeviceId = connection.id;
 
-    if (this.clientGraceTimer) {
-      clearTimeout(this.clientGraceTimer);
-    }
-
+    clearTimeout(this.clientGraceTimer);
     this.clientGraceTimer = setTimeout(() => {
       this.clientGraceTimer = undefined;
 
@@ -1122,13 +1116,7 @@ export class InterviewerCore {
           "disconnected_salvage_failed",
         );
       } else if (this.state.phase === "interviewing") {
-        this.setState({
-          ...this.state,
-          phase: "idle",
-          openingStage: "complete",
-          casePresentation: "",
-          currentQuestion: "",
-        });
+        this.setState({ ...this.state, ...IDLE_INTERVIEW });
       }
     }, CLIENT_RECONNECT_GRACE_MS);
   }
@@ -1232,27 +1220,22 @@ export class InterviewerCore {
 
     this.pendingReconnect = undefined;
 
-    const task: ReconnectTask = {
-      ...request,
-      promise: Promise.resolve(),
-    };
+    this.reconnectTask = request;
 
-    this.reconnectTask = task;
-
-    const promise = this.keepAliveWhile(() => this.reconnectGemini(task))
+    void this.keepAliveWhile(() => this.reconnectGemini(request))
       .catch((error) => {
-        if (!this.isReconnectTaskCurrent(task)) {
+        if (!this.isReconnectTaskCurrent(request)) {
           return;
         }
 
         this.log("error", "gemini_reconnect_exhausted", {
-          reason: task.reason.slice(0, 100),
+          reason: request.reason.slice(0, 100),
           error: String(error).slice(0, 220),
         });
-        this.finalizeAfterLiveFailure(task.connection, "Gemini Live reconnect failed");
+        this.finalizeAfterLiveFailure(request.connection, "Gemini Live reconnect failed");
       })
       .finally(() => {
-        if (this.reconnectTask !== task) {
+        if (this.reconnectTask !== request) {
           return;
         }
 
@@ -1262,8 +1245,6 @@ export class InterviewerCore {
           queueMicrotask(() => this.startPendingReconnect());
         }
       });
-
-    task.promise = promise;
   }
 
   resyncConnection(connection: InterviewConnection): void {
@@ -1417,10 +1398,7 @@ export class InterviewerCore {
       return new Response("Not found", { status: 404 });
     }
 
-    if (
-      !this.hasSavedCandidateWork ||
-      !["interviewing", "evaluating", "evaluation_failed"].includes(this.state.phase)
-    ) {
+    if (!this.hasRecoverableInterview) {
       return Response.json({ error: "no_interrupted_interview" }, { status: 409 });
     }
 
@@ -1536,13 +1514,7 @@ export class InterviewerCore {
     }
 
     this.closeGeminiSession("device ended call");
-    this.updateInterview(connection, {
-      phase: "idle",
-      openingStage: "complete",
-      casePresentation: "",
-      currentQuestion: "",
-      pendingExchange: undefined,
-    });
+    this.updateInterview(connection, { ...IDLE_INTERVIEW, pendingExchange: undefined });
     this.sendStatus(connection, "idle");
   }
 
@@ -1721,25 +1693,7 @@ export class InterviewerCore {
       return;
     }
 
-    const playback = await this.playOpeningSpeechFallback("case", this.openingCaseText, generation);
-
-    if (playback === "stale") {
-      return;
-    }
-
-    if (playback === "unavailable") {
-      this.deferOpeningPlaybackUntilReconnect("case playback client disconnected");
-
-      return;
-    }
-
-    if (playback === "failed") {
-      this.failOpeningAudio(connection, generation, "case");
-
-      return;
-    }
-
-    if (!this.openingPlaybackIsCurrent(generation, "case")) {
+    if (!(await this.playOpeningSpeech(connection, generation, "case", this.openingCaseText))) {
       return;
     }
 
@@ -1935,13 +1889,12 @@ export class InterviewerCore {
     this.startPendingReconnect();
   }
 
-  async reconnectGemini(task: ReconnectTask): Promise<void> {
+  async reconnectGemini(task: ReconnectRequest): Promise<void> {
     for (let attempt = 1; attempt <= MAX_LIVE_RECONNECT_ATTEMPTS; attempt += 1) {
       if (!this.isReconnectTaskCurrent(task)) {
         return;
       }
 
-      this.reconnectAttempts = attempt;
       // oxlint-disable-next-line eslint/no-await-in-loop -- reconnect attempts must wait for their individual backoff
       await new Promise<void>((resolve) => {
         setTimeout(resolve, liveReconnectDelayMs(attempt, LIVE_RECONNECT_DELAY_MS));
@@ -1951,12 +1904,7 @@ export class InterviewerCore {
         return;
       }
 
-      const configuration = resolveInterviewConfiguration({
-        topicIds: this.state.topicIds,
-        legacyTopicId: this.state.topicId,
-        questionCount: this.state.questionCount,
-        difficulty: this.state.difficulty,
-      });
+      const configuration = this.savedConfiguration;
 
       if (!configuration) {
         throw new Error("saved interview configuration is invalid");
@@ -2034,8 +1982,6 @@ export class InterviewerCore {
           this.resumeFreshGeminiSession(activeConnection);
         }
 
-        this.reconnectAttempts = 0;
-
         if (activeConnection) {
           this.resyncConnection(activeConnection);
         }
@@ -2097,12 +2043,7 @@ export class InterviewerCore {
     }
 
     if (this.state.phase === "interviewing") {
-      this.updateInterview(target, {
-        phase: "idle",
-        openingStage: "complete",
-        casePresentation: "",
-        currentQuestion: "",
-      });
+      this.updateInterview(target, IDLE_INTERVIEW);
       this.sendJSON(target, { type: "error", message: "Gemini Live closed the interview." });
       this.sendStatus(target, "idle");
     }
@@ -2183,7 +2124,6 @@ export class InterviewerCore {
     const startupOwner = {};
     this.startupOwner = startupOwner;
     this.connecting = true;
-    this.reconnectAttempts = 0;
     this.updateInterview(connection, {
       phase: "interviewing",
       interviewGeneration,
@@ -2292,12 +2232,7 @@ export class InterviewerCore {
         type: "error",
         message: "The examiner could not start. Please retry in a moment.",
       });
-      this.updateInterview(connection, {
-        phase: "idle",
-        openingStage: "complete",
-        casePresentation: "",
-        currentQuestion: "",
-      });
+      this.updateInterview(connection, IDLE_INTERVIEW);
       this.sendStatus(connection, "idle");
     } finally {
       if (this.startupOwner === startupOwner) {
@@ -2361,7 +2296,6 @@ export class InterviewerCore {
     ++this.liveGeneration;
     this.startupOwner = undefined;
     this.connecting = false;
-    this.reconnectAttempts = MAX_LIVE_RECONNECT_ATTEMPTS;
     this.resetLiveBuffers();
     this.lastStatus = "idle";
     this.inputAudioRate.reset();
@@ -2389,7 +2323,6 @@ export class InterviewerCore {
   }
 
   closeLiveSession(reason: string, ownerConnection?: InterviewConnection): void {
-    this.cancelReconnectTask();
     this.closeGeminiSession(reason);
 
     const replacementAttached = Boolean(
@@ -2397,10 +2330,7 @@ export class InterviewerCore {
     );
 
     if (!replacementAttached) {
-      if (this.clientGraceTimer) {
-        clearTimeout(this.clientGraceTimer);
-      }
-
+      clearTimeout(this.clientGraceTimer);
       this.clientGraceTimer = undefined;
       this.disconnectedDeviceId = undefined;
       this.device = undefined;
@@ -2427,10 +2357,7 @@ export class InterviewerCore {
       return;
     }
 
-    if (
-      !this.hasSavedCandidateWork ||
-      !["interviewing", "evaluating", "evaluation_failed"].includes(this.state.phase)
-    ) {
+    if (!this.hasRecoverableInterview) {
       this.sendJSON(connection, {
         type: "error",
         message: "No interrupted interview with saved answers is available.",
@@ -2795,7 +2722,7 @@ export class InterviewerCore {
       );
     }
 
-    for (const part of content.modelTurn?.parts ?? []) {
+    for (const part of parts) {
       const inline = part.inlineData;
 
       if (!inline?.data) {
@@ -2972,12 +2899,6 @@ export class InterviewerCore {
     }
   }
 
-  /**
-   * Plays exact opening text through Gemini TTS when the Live model returns a
-   * transcript-only turn. Frames are paced at their PCM duration so the ESP32
-   * jitter queue and browser playback queue see the same realtime envelope as
-   * native Live audio.
-   */
   openingPlaybackIsCurrent(generation: number, stage: "case" | "first_question"): boolean {
     const expectedStage = stage === "case" ? "presenting_case" : "asking_first_question";
 
@@ -2988,6 +2909,30 @@ export class InterviewerCore {
     );
   }
 
+  /** Reports whether the opening can advance; any playback problem is already handled. */
+  async playOpeningSpeech(
+    connection: InterviewConnection,
+    generation: number,
+    stage: "case" | "first_question",
+    text: string,
+  ): Promise<boolean> {
+    const playback = await this.playOpeningSpeechFallback(stage, text, generation);
+
+    if (playback === "unavailable") {
+      this.deferOpeningPlaybackUntilReconnect(`${stage.replace("_", " ")} playback disconnected`);
+    } else if (playback === "failed") {
+      this.failOpeningAudio(connection, generation, stage);
+    }
+
+    return playback === "played" && this.openingPlaybackIsCurrent(generation, stage);
+  }
+
+  /**
+   * Plays exact opening text through Gemini TTS when the Live model returns a
+   * transcript-only turn. Frames are paced at their PCM duration so the ESP32
+   * jitter queue and browser playback queue see the same realtime envelope as
+   * native Live audio.
+   */
   async playOpeningSpeechFallback(
     stage: "case" | "first_question",
     text: string,
@@ -3241,12 +3186,7 @@ export class InterviewerCore {
       type: "error",
       message,
     });
-    this.updateInterview(target, {
-      phase: "idle",
-      openingStage: "complete",
-      casePresentation: "",
-      currentQuestion: "",
-    });
+    this.updateInterview(target, IDLE_INTERVIEW);
     this.sendStatus(target, "idle");
   }
 
@@ -3372,32 +3312,11 @@ export class InterviewerCore {
           return;
         }
 
-        if (!producedAudio) {
-          const playback = await this.playOpeningSpeechFallback(
-            "first_question",
-            examinerSpeech,
-            generation,
-          );
-
-          if (playback === "stale") {
-            return;
-          }
-
-          if (playback === "unavailable") {
-            this.deferOpeningPlaybackUntilReconnect("first question playback disconnected");
-
-            return;
-          }
-
-          if (playback === "failed") {
-            this.failOpeningAudio(connection, generation, "first_question");
-
-            return;
-          }
-
-          if (!this.openingPlaybackIsCurrent(generation, "first_question")) {
-            return;
-          }
+        if (
+          !producedAudio &&
+          !(await this.playOpeningSpeech(connection, generation, "first_question", examinerSpeech))
+        ) {
+          return;
         }
 
         const target = this.device ?? connection;
@@ -3626,10 +3545,7 @@ export class InterviewerCore {
     const pending: NonNullable<PediatricInterviewerState["pendingExchange"]> = {
       question: normalizeTranscript(this.pendingQuestion),
       answer: normalizeTranscript(this.pendingAnswer),
-      followUps: this.pendingFollowUps.slice(0, MAX_FOLLOW_UPS_PER_EXCHANGE).map((followUp) => ({
-        question: normalizeTranscript(followUp.question),
-        answer: normalizeTranscript(followUp.answer),
-      })),
+      followUps: normalizeFollowUps(this.pendingFollowUps),
       activeQuestion: normalizeTranscript(this.activeQuestion),
     };
 
@@ -3919,13 +3835,3 @@ export class InterviewerCore {
     this.sendJSON(connection, message);
   }
 }
-
-export const pediatricInterviewerModels = {
-  openingCase: OPENING_CASE_MODEL,
-  conversation: GEMINI_LIVE_MODEL,
-  transcription: GEMINI_LIVE_MODEL,
-  speech: GEMINI_LIVE_MODEL,
-  cloudflareOpeningSpeech: CLOUDFLARE_TTS_MODEL,
-  openingSpeechFallback: OPENING_TTS_MODEL,
-  evaluation: EVALUATION_MODEL,
-} as const;

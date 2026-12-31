@@ -43,7 +43,7 @@ function uniqueTopicIds(values: readonly string[]): PediatricTopicId[] | null {
   return topicIds.length === unique.length ? topicIds : null;
 }
 
-export function resolveTopicIds(
+function resolveTopicIds(
   topicIds: readonly string[] | undefined,
   legacyTopicId: string | undefined,
 ): PediatricTopicId[] | null {

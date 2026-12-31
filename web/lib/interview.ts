@@ -190,13 +190,7 @@ export function interviewKeepsScreenAwake(status: InterviewStatus): boolean {
 }
 
 export function interviewIsRunning(status: InterviewStatus, starting = false): boolean {
-  return (
-    starting ||
-    status === "thinking" ||
-    status === "listening" ||
-    status === "speaking" ||
-    status === "evaluating"
-  );
+  return starting || interviewKeepsScreenAwake(status);
 }
 
 export function interviewLocksSetup(

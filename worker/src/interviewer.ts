@@ -11,19 +11,6 @@ import { synthesizeCloudflareSpeech } from "./cloudflare-speech";
 import { createLiveToken } from "./zerorouter";
 import { addInterviewCheatsheet, finalizeInterviewReport } from "./interview-finalization";
 
-export {
-  PEDIATRIC_TOPICS,
-  DEVICE_SAMPLE_RATE,
-  OUTPUT_PCM_FRAME_BYTES,
-  PROVIDER_RESPONSE_TIMEOUT_MS,
-  GEMINI_CONNECT_TIMEOUT_MS,
-  CANDIDATE_TURN_TIMEOUT_MS,
-  pediatricInterviewerModels,
-  type OpeningStage,
-  type InterviewPhase,
-  type PediatricInterviewerState,
-} from "./interviewer-core";
-
 export class PediatricInterviewer extends Agent<Env & InterviewerEnv, PediatricInterviewerState> {
   private core = this.createCore();
   private createCore() {

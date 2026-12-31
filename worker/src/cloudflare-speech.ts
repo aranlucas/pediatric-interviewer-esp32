@@ -7,7 +7,7 @@ export const CLOUDFLARE_TTS_SAMPLE_RATE = 24_000;
 const MAX_TTS_TEXT_CHARACTERS = 4_000;
 
 /** Generates raw PCM through the Worker binding without exposing credentials. */
-export interface SpeechBinding {
+interface SpeechBinding {
   run(
     model: typeof CLOUDFLARE_TTS_MODEL,
     input: {

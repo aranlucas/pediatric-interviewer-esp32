@@ -1,14 +1,9 @@
 :root {
   --navy-950: #07162c;
-  --navy-900: #0b1b35;
-  --navy-850: #10213f;
   --plum-950: #1d103b;
-  --plum-900: #291247;
   --violet: #8758ff;
-  --violet-strong: #6c3df4;
   --mint: #47dca0;
   --amber: #ffc85d;
-  --coral: #ef4b45;
   --ink: #13203d;
   --muted: #65718b;
   --line: #dbe3ef;
@@ -22,7 +17,6 @@
   --ease-linear: linear;
   --acc-expand: 250ms;
   --acc-collapse: 250ms;
-  --acc-chevron: 250ms;
   --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1338,18 +1332,6 @@ textarea:focus-visible {
   transition:
     opacity var(--acc-expand) var(--acc-ease),
     filter var(--acc-expand) var(--acc-ease);
-}
-.t-acc-chevron {
-  display: inline-flex;
-  transform: scaleY(1);
-  transform-origin: center;
-  transition: transform var(--acc-chevron) var(--acc-ease);
-}
-.t-acc-chevron path {
-  vector-effect: non-scaling-stroke;
-}
-.t-acc[data-open="true"] .t-acc-chevron {
-  transform: scaleY(-1);
 }
 
 .review-rail {
@@ -2963,8 +2945,7 @@ textarea:focus-visible {
     scroll-behavior: auto !important;
   }
   .t-acc-panel,
-  .t-acc-panel-inner,
-  .t-acc-chevron {
+  .t-acc-panel-inner {
     transition: none !important;
   }
   .cat-stage[data-talking="true"] .cat-mouth {

@@ -27,7 +27,7 @@ export type ReportObject = Pick<
   "body" | "customMetadata" | "httpEtag" | "writeHttpMetadata"
 >;
 
-export interface AgentRouteOptions {
+interface AgentRouteOptions {
   onBeforeRequest(request: Request, lobby: InterviewerLobby): Promise<Response | undefined>;
   onBeforeConnect(request: Request, lobby: InterviewerLobby): Promise<Response | undefined>;
 }

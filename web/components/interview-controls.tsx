@@ -1,7 +1,6 @@
 "use client";
 
 import type { Mic } from "lucide-react";
-import { useMemo } from "react";
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting" | "error";
 
@@ -58,17 +57,16 @@ export function QuestionProgress({ current, total }: QuestionProgressProps) {
   );
 }
 
+const WAVEFORM_BARS = [
+  0.24, 0.48, 0.8, 0.55, 0.92, 0.62, 0.35, 0.7, 1, 0.58, 0.32, 0.72, 0.43, 0.2,
+];
+
 type WaveformProps = { level: number; active: boolean };
 
 export function Waveform({ level, active }: WaveformProps) {
-  const bars = useMemo(
-    () => [0.24, 0.48, 0.8, 0.55, 0.92, 0.62, 0.35, 0.7, 1, 0.58, 0.32, 0.72, 0.43, 0.2],
-    [],
-  );
-
   return (
     <span className="waveform" data-active={active} aria-hidden="true">
-      {bars.map((height) => (
+      {WAVEFORM_BARS.map((height) => (
         <i
           key={height}
           style={{
