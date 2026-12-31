@@ -232,41 +232,43 @@ function wavPcm(buffer) {
 }
 
 /**
+ * @param {string} base path of the temporary audio files, without an extension
+ * @param {string} voice
+ * @param {number} rate
+ * @param {string} text
+ */
+async function speechPcm(base, voice, rate, text) {
+  const aiff = `${base}.aiff`;
+  const wav = `${base}.wav`;
+  await execFileAsync("say", ["-v", voice, "-r", String(rate), "-o", aiff, text]);
+  await execFileAsync("afconvert", [
+    "-f",
+    "WAVE",
+    "-d",
+    `LEI16@${sampleRate}`,
+    "-c",
+    "1",
+    aiff,
+    wav,
+  ]);
+
+  return wavPcm(fs.readFileSync(wav));
+}
+
+/**
  * @param {SimulationOptions} options
  * @param {string} temporaryDirectory
  */
 async function synthesizeAnswers(options, temporaryDirectory) {
   const answers = [];
 
-  for (let answerIndex = 0; answerIndex < options.turns; answerIndex += 1) {
+  for (const [answerIndex, lines] of defaultAnswers.slice(0, options.turns).entries()) {
     const parts = [];
 
-    for (let partIndex = 0; partIndex < 2; partIndex += 1) {
+    for (const [partIndex, line] of lines.entries()) {
       const base = path.join(temporaryDirectory, `answer-${answerIndex + 1}-${partIndex + 1}`);
-      const aiff = `${base}.aiff`;
-      const wav = `${base}.wav`;
       // oxlint-disable-next-line eslint/no-await-in-loop -- synthesize one fixture at a time to bound subprocess and audio resource use
-      await execFileAsync("say", [
-        "-v",
-        options.voice,
-        "-r",
-        String(options.rate),
-        "-o",
-        aiff,
-        defaultAnswers[answerIndex][partIndex],
-      ]);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- convert the preceding synthesis result before advancing the fixture
-      await execFileAsync("afconvert", [
-        "-f",
-        "WAVE",
-        "-d",
-        `LEI16@${sampleRate}`,
-        "-c",
-        "1",
-        aiff,
-        wav,
-      ]);
-      parts.push(wavPcm(fs.readFileSync(wav)));
+      parts.push(await speechPcm(base, options.voice, options.rate, line));
     }
 
     answers.push(parts);
@@ -292,22 +294,8 @@ async function synthesizeFollowUps(options, temporaryDirectory) {
 
   for (const [index, line] of followUpAnswers.entries()) {
     const base = path.join(temporaryDirectory, `follow-up-${index + 1}`);
-    const aiff = `${base}.aiff`;
-    const wav = `${base}.wav`;
     // oxlint-disable-next-line eslint/no-await-in-loop -- synthesize one fixture at a time to bound subprocess and audio resource use
-    await execFileAsync("say", ["-v", options.voice, "-r", String(options.rate), "-o", aiff, line]);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- convert the preceding synthesis result before advancing the fixture
-    await execFileAsync("afconvert", [
-      "-f",
-      "WAVE",
-      "-d",
-      `LEI16@${sampleRate}`,
-      "-c",
-      "1",
-      aiff,
-      wav,
-    ]);
-    parts.push(wavPcm(fs.readFileSync(wav)));
+    parts.push(await speechPcm(base, options.voice, options.rate, line));
   }
 
   return parts;
@@ -316,35 +304,19 @@ async function synthesizeFollowUps(options, temporaryDirectory) {
 /**
  * @param {SimulationOptions} options
  * @param {string} temporaryDirectory
+ * @returns {Promise<Buffer> | null}
  */
-async function synthesizeCafeNoise(options, temporaryDirectory) {
+function synthesizeCafeNoise(options, temporaryDirectory) {
   if (options.cafeNoisePercent === 0) {
     return null;
   }
 
-  const aiff = path.join(temporaryDirectory, "cafe-chatter.aiff");
-  const wav = path.join(temporaryDirectory, "cafe-chatter.wav");
-  await execFileAsync("say", [
-    "-v",
+  return speechPcm(
+    path.join(temporaryDirectory, "cafe-chatter"),
     "Alex",
-    "-r",
-    "205",
-    "-o",
-    aiff,
+    205,
     "Could we get two coffees please? Yes, the table by the window is open. I will bring the cups and a glass of water.",
-  ]);
-  await execFileAsync("afconvert", [
-    "-f",
-    "WAVE",
-    "-d",
-    `LEI16@${sampleRate}`,
-    "-c",
-    "1",
-    aiff,
-    wav,
-  ]);
-
-  return wavPcm(fs.readFileSync(wav));
+  );
 }
 
 /**
