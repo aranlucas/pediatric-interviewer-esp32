@@ -11,6 +11,7 @@ allowBuilds:
 pmOnFail: ignore
 
 overrides:
+  "fflate@>=0.7.0 <0.7.5": "0.7.5"
   "ws@>=8.0.0 <8.23.2": "^8.23.2"
   "terser@<5.51.3": "^5.51.3"
   "miniflare>undici": "^7.29.1"
