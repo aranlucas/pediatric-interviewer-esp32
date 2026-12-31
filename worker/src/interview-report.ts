@@ -42,7 +42,7 @@ const outcomeSchema = z.enum(["pass", "borderline", "not_yet"]);
 export const MAX_FOLLOW_UPS_PER_EXCHANGE = 4;
 
 /** One examiner probe and the candidate's reply to it. */
-export const interviewFollowUpSchema = z.object({
+const interviewFollowUpSchema = z.object({
   question: z.string().min(1).max(4_000),
   answer: z.string().min(1).max(4_000),
 });
@@ -55,7 +55,7 @@ export const MAX_CASE_INFORMATION_PER_EXCHANGE = 10;
  * replies the candidate had already given in this exchange, so a reader can tell
  * which answers were given with and without it.
  */
-export const caseInformationSchema = z.object({
+const caseInformationSchema = z.object({
   request: z.string().min(1).max(1_200),
   response: z.string().min(1).max(1_200),
   afterReplies: z
@@ -67,7 +67,7 @@ export const caseInformationSchema = z.object({
   afterCharacters: z.number().int().min(1).optional(),
 });
 
-export const interviewExchangeSchema = z.object({
+const interviewExchangeSchema = z.object({
   // The examiner's whole turn. A question often opens with a new finding that
   // the answer depends on, so storing only its last sentence loses the case.
   question: z.string().min(1).max(4_000),
@@ -76,7 +76,7 @@ export const interviewExchangeSchema = z.object({
   caseInformation: z.array(caseInformationSchema).max(MAX_CASE_INFORMATION_PER_EXCHANGE).optional(),
 });
 
-export const evaluatedExchangeSchema = interviewExchangeSchema.extend({
+const evaluatedExchangeSchema = interviewExchangeSchema.extend({
   feedback: z.string().min(1).max(2_000),
   idealResponse: z.string().min(1).max(4_000),
   skillset: z.string().min(1),
@@ -108,7 +108,7 @@ export const interviewEvaluationSchema = z.object({
  * this vignette's clinical content: the student sits a different case next
  * time, so only transferable structure is worth writing down.
  */
-export const interviewCheatsheetSchema = z.object({
+const interviewCheatsheetSchema = z.object({
   headline: z.string().min(1).max(400),
   answerSpine: z
     .array(
@@ -207,7 +207,7 @@ function exchangeIds(count: number): string[] {
  * the same rows, so the two can never disagree. The outcome comes last so it is
  * written after the scores it depends on.
  */
-export function providerEvaluationSchemaFor(exchangeCount: number) {
+function providerEvaluationSchemaFor(exchangeCount: number) {
   const { score, skill, skillset, feedback, idealResponse } = evaluatedExchangeSchema.shape;
 
   return z.object({
@@ -428,7 +428,7 @@ export async function evaluateInterview(
   return evaluationFromProvider(resultSchema.parse(JSON.parse(text)), transcript);
 }
 
-export const interviewCheatsheetJsonSchema = providerResponseSchema(interviewCheatsheetSchema);
+const interviewCheatsheetJsonSchema = providerResponseSchema(interviewCheatsheetSchema);
 
 /**
  * Builds the post-exam cheat sheet from the finished evaluation. This is a

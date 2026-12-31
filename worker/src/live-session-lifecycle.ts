@@ -2,9 +2,9 @@ export const MAX_INPUT_PCM_BYTES = 32 * 1024;
 
 export const MAX_INPUT_PCM_BYTES_PER_SECOND = 128 * 1024;
 
-export const MAX_TRANSCRIPT_CHARACTERS = 4_000;
+const MAX_TRANSCRIPT_CHARACTERS = 4_000;
 
-export const MAX_PROVIDER_AUDIO_BASE64_CHARACTERS = 512 * 1024;
+const MAX_PROVIDER_AUDIO_BASE64_CHARACTERS = 512 * 1024;
 
 export function appendBoundedTranscript(
   current: string,

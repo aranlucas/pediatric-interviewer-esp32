@@ -10,22 +10,22 @@ const MAX_TOKEN_LENGTH = 4_096;
 
 const MAX_SUBJECT_LENGTH = 256;
 
-export type WebTokenScope = "connect" | "proxy" | "operator" | "recover";
+type WebTokenScope = "connect" | "proxy" | "operator" | "recover";
 
-export type WebTokenPayload = {
+type WebTokenPayload = {
   v: 1;
   sub: string;
   exp: number;
   scope: WebTokenScope;
 };
 
-export type WebTokenVerificationOptions = {
+type WebTokenVerificationOptions = {
   now?: number;
   scope?: WebTokenScope;
   subject?: string;
 };
 
-export type InterviewerLobbyKind = "device" | "web";
+type InterviewerLobbyKind = "device" | "web";
 
 function decodeBase64Url(value: string): Uint8Array | null {
   if (!value || !/^[A-Za-z0-9_-]+$/u.test(value) || value.length % 4 === 1) {
