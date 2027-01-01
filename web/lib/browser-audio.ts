@@ -40,6 +40,7 @@ export class BrowserInterviewAudio {
   private captureNode?: CaptureNode;
   private silentGain?: AudioGain;
   private playbackGain?: AudioGain;
+  private volume = DEFAULT_OUTPUT_VOLUME;
   private playbackAt = 0;
   private playbackSources = new Set<PlaybackSource>();
   private playbackQueue: PlaybackChunk[] = [];
@@ -107,7 +108,7 @@ export class BrowserInterviewAudio {
 
         this.context = context;
         this.playbackGain = context.createGain();
-        this.playbackGain.gain.value = DEFAULT_OUTPUT_VOLUME;
+        this.playbackGain.gain.value = this.volume;
         this.playbackGain.connect(context.destination);
         // Unlock playback while this method is still running from the topic-button gesture.
         await context.resume();
@@ -306,8 +307,10 @@ export class BrowserInterviewAudio {
   }
 
   setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+
     if (this.playbackGain) {
-      this.playbackGain.gain.value = Math.max(0, Math.min(1, volume));
+      this.playbackGain.gain.value = this.volume;
     }
   }
 

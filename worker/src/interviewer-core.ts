@@ -2343,8 +2343,14 @@ export class InterviewerCore {
    * report after a transport or UI interruption; it never resets exchanges.
    */
   async recoverReport(connection: InterviewConnection): Promise<void> {
+    if (this.finalizationPromise) {
+      // The review in progress reports its own result to the current client.
+      this.sendStatus(connection, "evaluating");
+
+      return;
+    }
+
     if (
-      this.finalizationPromise ||
       this.connecting ||
       this.reconnectTask ||
       (this.gemini && this.state.phase === "interviewing")

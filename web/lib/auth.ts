@@ -5,7 +5,7 @@ import { decodeJwt, decodeProtectedHeader } from "jose";
 
 const providerId = "sidequest";
 const scopes = ["openid", "profile", "email"];
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 
 const production = "https://angry-cat-oral-boards.aranlucas.workers.dev";
 const alias = "https://boards-api.lucasarango.space";

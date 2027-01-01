@@ -131,6 +131,25 @@ describe("PediatricInterviewer lifecycle ownership", () => {
     expect(runtime.state.phase).toBe("idle");
   });
 
+  it("keeps a reconnected client waiting for a review that is still being prepared", async () => {
+    const { interviewer, runtime } = newInterviewer();
+    runtime.state = {
+      ...runtime.state,
+      phase: "evaluating",
+      exchanges: [{ question: "What is your first step?", answer: "I assess safety." }],
+    };
+    runtime.finalizationPromise = new Promise<void>(() => {});
+    const sent: string[] = [];
+    const replacement = connection("replacement", sent);
+
+    interviewer.onConnect(replacement);
+    await interviewer.onMessage(replacement, JSON.stringify({ type: "recover_report" }));
+
+    const messages = decodeFrames(sent);
+    expect(messages).not.toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(messages.at(-1)).toEqual({ type: "status", status: "evaluating" });
+  });
+
   it("rejects HTTP report recovery while the interview still has a live client", async () => {
     const { interviewer, runtime } = newInterviewer();
     runtime.state = {

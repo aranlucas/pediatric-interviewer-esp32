@@ -348,6 +348,21 @@ describe("BrowserInterviewAudio startup resilience", () => {
     expect(context.close).toHaveBeenCalledOnce();
   });
 
+  it("keeps the chosen volume when audio is rebuilt after a cancelled start", async () => {
+    const { audio, context, source, send } = audioHarness();
+    vi.spyOn(context, "createGain").mockImplementation(() =>
+      Object.assign(new FakeNode(), { gain: { value: 1 } }),
+    );
+    await audio.start(send);
+    audio.setVolume(0.3);
+    audio.stop();
+    await audio.start(send);
+    await audio.playPcm16(new ArrayBuffer(4));
+    expect(source.connect).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gain: { value: 0.3 } }),
+    );
+  });
+
   it("stops a microphone stream that resolves after startup was cancelled", async () => {
     const { audio, acquireMedia, stream, context, track, send } = audioHarness();
     let resolveMedia: ((stream: CaptureStream) => void) | undefined;
