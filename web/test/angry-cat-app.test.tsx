@@ -372,6 +372,51 @@ describe("interview experience lifecycle", () => {
     expect(screen.getByText("Your review is ready and published in Reports.")).toBeTruthy();
   });
 
+  it("recovers a review when the only saved answer was still being probed", async () => {
+    await renderConnectedApp();
+
+    const probed = {
+      ...interviewing,
+      phase: "evaluating",
+      pendingExchange: {
+        question: "What is your diagnosis?",
+        answer: "Pulpitis.",
+        followUps: [],
+        activeQuestion: "Which findings support that?",
+      },
+    };
+
+    act(() => agentOptions().onStateUpdate?.(probed, "server"));
+    act(() => agentOptions().onClose?.(new CloseEvent("close")));
+    act(() => agentOptions().onOpen?.(new Event("open")));
+    act(() => agentOptions().onStateUpdate?.(probed, "server"));
+
+    expect(socket.send).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ type: "recover_report" }));
+  });
+
+  it("keeps the reason on screen when the interview could not start", async () => {
+    await renderConnectedApp();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start 6-question interview" }));
+      await Promise.resolve();
+    });
+    const message = "The examiner could not start. Please retry in a moment.";
+    act(() =>
+      agentOptions().onMessage?.(
+        new MessageEvent("message", { data: JSON.stringify({ type: "error", message }) }),
+      ),
+    );
+    // The Worker then reports that the room is idle again.
+    receiveStatus("idle");
+    expect(screen.getByText(message)).toBeDefined();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start 6-question interview" }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
   it("offers Done speaking only once the candidate has started answering", async () => {
     await renderConnectedApp();
     act(() => agentOptions().onStateUpdate?.(interviewing, "server"));

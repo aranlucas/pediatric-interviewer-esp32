@@ -20,11 +20,11 @@ loopbackOnly("fonts.googleapis.com", "fonts.gstatic.com");
 
 function withStandIn(code: string, file: string) {
   const replaced = code.replaceAll(
-    "https://auth.aranlucas.workers.dev/api/auth",
+    "https://auth.lucasarango.space/api/auth",
     `${origin}/verify/shared-auth`,
   );
 
-  if (replaced.includes("auth.aranlucas.workers.dev")) {
+  if (replaced.includes("auth.lucasarango.space")) {
     throw new Error(`${file} names shared auth in another way. Update this config.`);
   }
 

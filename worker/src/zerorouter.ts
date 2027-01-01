@@ -103,7 +103,8 @@ export async function zeroRouterPost(
 ): Promise<Response> {
   const response = await fetch(`${ZEROROUTER_BASE_URL}${path}`, {
     method: "POST",
-    redirect: "error",
+    // Workers reject "error"; "manual" leaves a redirect as a failed response.
+    redirect: "manual",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",

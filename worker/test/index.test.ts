@@ -1166,6 +1166,26 @@ describe("Gemini Live lifecycle guards", () => {
 });
 
 describe("provider error retry boundary", () => {
+  it("refuses a provider redirect using a fetch mode Workers support", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) =>
+      // Workers reject this mode at runtime; Node accepts it.
+      init?.redirect === "error"
+        ? Promise.reject(new TypeError("Invalid redirect value"))
+        : Promise.resolve(
+            new Response(null, { status: 302, headers: { Location: "https://wrong.test" } }),
+          ),
+    );
+
+    await expect(createLiveToken("test-zerorouter-key", GEMINI_LIVE_MODEL)).rejects.toMatchObject({
+      status: 302,
+      retryable: false,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
+  });
+
   it.each([
     [400, false],
     [429, true],

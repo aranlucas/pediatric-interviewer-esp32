@@ -233,7 +233,8 @@ export function useInterviewSession({
           const next = parsedStatus;
           serverStatusRef.current = next;
 
-          if (next !== "error") {
+          // The server returns to idle right after an error that ended the interview.
+          if (next !== "error" && !(next === "idle" && statusRef.current === "error")) {
             setError("");
           }
 
@@ -324,7 +325,11 @@ export function useInterviewSession({
         setError("Connection restored. Ending your interview safely…");
         audioRef.current?.interruptPlayback();
         audioRef.current?.setListening(false);
-      } else if (reconnecting && persistedEvaluation && stateRef.current.exchanges.length > 0) {
+      } else if (
+        reconnecting &&
+        persistedEvaluation &&
+        interviewHasAnswer(stateRef.current, "evaluating")
+      ) {
         recoveryPendingRef.current = true;
         setError("Connection restored. Recovering your saved interview review…");
         updateStatus("evaluating");
@@ -399,7 +404,7 @@ export function useInterviewSession({
 
       if (
         recoveryPendingRef.current &&
-        next.exchanges.length > 0 &&
+        interviewHasAnswer(next, "evaluating") &&
         ["evaluating", "evaluation_failed"].includes(next.phase)
       ) {
         recoveryPendingRef.current = false;

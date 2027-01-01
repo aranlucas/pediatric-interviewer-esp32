@@ -15,7 +15,7 @@ it.each([origin, "https://angry-cat-oral-boards-dev.aranlucas.workers.dev"])(
   },
 );
 
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 
 const config = {
   WEB_TOKEN_SECRET: crypto.randomUUID(),
